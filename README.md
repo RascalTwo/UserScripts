@@ -1,0 +1,58 @@
+# UserScripts
+
+Small userscripts for YouTube and IMDb. Each one works on its own.
+
+| Script | What it does | |
+|---|---|---|
+| [YouTube keys](#youtube-keys) | The keys you use on normal videos, on Shorts too | [Install](https://raw.githubusercontent.com/RascalTwo/UserScripts/main/youtube-keys.user.js) |
+| [YouTube frame grid](#youtube-frame-grid) | Press G to see a whole video as a grid of frames | [Install](https://raw.githubusercontent.com/RascalTwo/UserScripts/main/youtube-frame-grid.user.js) |
+| [YouTube copy frame](#copy-buttons) | Copy the paused frame with a button or Ctrl+C | [Install](https://raw.githubusercontent.com/RascalTwo/UserScripts/main/youtube-copy-frame.user.js) |
+| [IMDb copy image](#copy-buttons) | Copy photos with a button or Ctrl+C | [Install](https://raw.githubusercontent.com/RascalTwo/UserScripts/main/imdb-copy-image.user.js) |
+
+You need a userscript manager first, such as [Tampermonkey](https://www.tampermonkey.net/). Then click **Install**.
+
+## YouTube keys
+
+| Key | Action | Where |
+|---|---|---|
+| Shift+← / Shift+→ | Back / forward 1 second | Videos and Shorts |
+| Space or K | Play / pause | Shorts |
+| ← / → | Back / forward 5 seconds | Shorts |
+| J / L | Back / forward 10 seconds | Shorts |
+| , / . | Back / forward one frame | Shorts |
+
+YouTube handles some of these on Shorts by itself now. The script covers the whole set so they act the same everywhere.
+
+## YouTube frame grid
+
+Press **G** on a video or Short. Click a frame to jump to it, or press **G** or **Esc** to go back to where you were.
+
+- Choose how many seconds apart the frames are, or how many you want.
+- Drag across the timeline to look at only part of the video.
+- Point at a small frame to enlarge it.
+
+Spacings marked ⚡ show instantly, because they use the preview images YouTube already has. Anything closer together has to be read from the video itself, about 10 frames a second at best. Until a frame is read, a striped grey stand-in takes its place.
+
+It doesn't open on live streams or during ads.
+
+## Copy buttons
+
+**YouTube copy frame** adds a **Copy to clipboard** button to paused videos and Shorts. **IMDb copy image** adds one to the photo viewer. They are separate scripts that work the same way.
+
+**Ctrl+C** (⌘C on a Mac) does the same as the button. If you've selected text or are typing, it copies text as usual.
+
+Copy as many images as you like. They reach the clipboard 5 seconds apart, so whatever you're collecting them with has time to pick each one up.
+
+Keep the page focused while it works, because browsers block clipboard writes from pages in the background. Firefox also wants a recent click or key press for each image, and the button tells you when.
+
+## When something breaks
+
+These depend on how YouTube and IMDb build their pages, so a redesign can break them. [Open an issue](https://github.com/RascalTwo/UserScripts/issues) with the script, your browser and the page you were on.
+
+## Changing a script
+
+The `.user.js` files at the top level are generated, so edit `src/` or `shared/` instead. Raise the `@version` of every script you changed, run `node build.mjs`, and commit the result. [Why it's built this way](docs/adr/2026-12-27-build-shared-code-into-each-script.md).
+
+## License
+
+[MIT](LICENSE)
