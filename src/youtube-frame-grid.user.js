@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.0.0
+// @version      1.0.1
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -177,6 +177,21 @@
     if (tile === zoomed && !zoom.hidden) fillZoom();
   };
 
+  // Whether the video got there
+  const goTo = async (time, stopped) => {
+    const video = getVideo();
+    video.currentTime = time;
+    // Watch the state, not the event: the event can belong to an earlier jump
+    const began = Date.now();
+    let nudges = 0;
+    while ((video.seeking || video.readyState < 2) && Date.now() - began < 8000 && !stopped()) {
+      // YouTube doesn't always load a part it wasn't asked for, so ask its player if this takes long
+      if (Date.now() - began > 600 + nudges * 2000) { nudges++; getPlayer().seekTo(time, true); }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    return !video.seeking && video.readyState >= 2;
+  };
+
   // Reads real frames by moving the paused video, for spots YouTube has no preview frame for
   const capture = async (tiles, note) => {
     const run = ++captureRun;
@@ -188,17 +203,9 @@
     let failures = 0; // in a row
     for (const [i, { time, tile }] of tiles.entries()) {
       status.textContent = `Reading ${tiles.length} new frames, ${i} done. Striped ones are stand-ins until then. ${note}`;
-      video.currentTime = time;
-      // Watch the state, not the event: the event can belong to an earlier jump
-      const began = Date.now();
-      let nudges = 0;
-      while ((video.seeking || video.readyState < 2) && Date.now() - began < 8000 && !stopped()) {
-        // YouTube doesn't always load a part it wasn't asked for, so ask its player if this takes long
-        if (Date.now() - began > 600 + nudges * 2000) { nudges++; getPlayer().seekTo(time, true); }
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      const loaded = await goTo(time, stopped);
       if (stopped()) break;
-      if (video.seeking || video.readyState < 2) { // didn't load, so it stays marked as a stand-in
+      if (!loaded) { // so it stays marked as a stand-in
         if (++failures === 3) break;
         continue;
       }
