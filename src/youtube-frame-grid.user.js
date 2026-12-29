@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.5.0
+// @version      1.6.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -39,9 +39,12 @@
       if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
       if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
       if (event.key.toLowerCase() === 'c') { event.preventDefault(); showChapter(partAt(chapters, position())); }
+      if (event.key.toLowerCase() === 's') { event.preventDefault(); showScene(partAt(scenes, position())); }
       if (part && event.target.tagName !== 'INPUT' && event.target !== resizer) {
-        if (event.key === 'ArrowLeft') showChapter(partAt(chapters, start) - 1);
-        if (event.key === 'ArrowRight') showChapter(partAt(chapters, end - 0.02) + 1);
+        const show = part === 'chapter' ? showChapter : showScene;
+        const list = part === 'chapter' ? chapters : scenes;
+        if (event.key === 'ArrowLeft') show(partAt(list, start) - 1);
+        if (event.key === 'ArrowRight') show(partAt(list, end - 0.02) + 1);
       }
       const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[event.key];
       if (step && event.target === resizer) { event.preventDefault(); resizePreview(settings.preview + step); }
@@ -66,12 +69,15 @@
   let resume = false; // whether to play it again once it's back
   let captureRun = 0; // changing it stops the capture in progress
   let chapters = []; // { start, end, title } in seconds
-  let part = null; // 'chapter' while exactly one of them is chosen, for the arrow keys
+  let scenes = []; // { start, end, color } in seconds, back to back
+  let part = null; // 'chapter' or 'scene' while exactly one of them is chosen, for the arrow keys
   let peek = null; // what to go back to after a closer look around one frame
   let drawTimer;
   let shown = { times: [], tiles: [], gap: 0 }; // what the grid is showing
   // Frames already read from this video, by hundredths of a second. JPEGs, because thousands of raw images would fill memory
   let frames = new Map();
+  // Every frame seen so far shrunk to 16 by 9 pixels, by hundredths of a second, to tell which ones look alike
+  let tinies = new Map();
   const MAX_KEPT = 5000;
   const PRESETS = [0.5, 1, 2, 5, 10, 30, 60, 300];
   // seconds: 'instant' means as close together as YouTube's own preview frames allow. preview: the video's share of the grid's height
@@ -101,23 +107,25 @@
   const fitButton = iconButton('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'Fit every frame on one screen');
   const wholeButton = el('button', { textContent: 'All', title: 'Show the whole video. R does this too, and goes back to Auto' });
   const chapterButton = el('button', { textContent: 'Chapter', title: 'Show only this chapter, or press C. Then \u2190 and \u2192 go to the other chapters' });
+  const sceneButton = el('button', { textContent: 'Scene', title: 'Show only this scene, or press S. Then \u2190 and \u2192 go to the other scenes' });
   const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    el('div', { className: 'gap' }), chapterButton, wholeButton, fitButton, closeButton);
+    el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
   const playhead = el('div', { className: 'playhead' });
   const ticks = el('div');
+  const ribbon = el('div', { className: 'ribbon' });
   const tip = el('div', { className: 'tip', hidden: true });
   const mover = el('div', { className: 'mover', title: 'Drag to slide this part along' });
   const startInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'Start' });
   const endInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'End' });
   const startLabel = el('output');
   const endLabel = el('output');
-  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, ticks, playhead, mover, startInput, endInput, tip);
+  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, ticks, ribbon, playhead, mover, startInput, endInput, tip);
   const range = el('div', { className: 'range' }, startLabel, timeline, endLabel);
   const grid = el('div', { className: 'grid' });
   // A copy of the picture, because YouTube's player breaks if its video is moved out of it
@@ -151,6 +159,9 @@
     #yt-frame-grid .cell { position: relative; flex: 1; overflow: hidden; }
     #yt-frame-grid .outside { position: absolute; top: 0; bottom: 0; background: #000b; pointer-events: none; }
     #yt-frame-grid .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: #3ddc84; pointer-events: none; }
+    #yt-frame-grid .ribbon { position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 5px; pointer-events: none; }
+    #yt-frame-grid .ribbon div { position: absolute; top: 0; bottom: 0; min-width: 2px; }
+    #yt-frame-grid .scene { position: absolute; left: 0; right: 0; bottom: 0; height: min(5px, 15%); }
     #yt-frame-grid .tip { position: absolute; z-index: 1; top: calc(100% + 12px); max-width: 400px; padding: 3px 8px; border-radius: 4px; background: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
     #yt-frame-grid .range:has(.tip:not([hidden])) + .status { visibility: hidden; }
     #yt-frame-grid .mover { position: absolute; top: 0; bottom: 0; cursor: grab; }
@@ -212,19 +223,21 @@
     const [url, ...levels] = spec.split('|');
     const [width, height, frames, columns, rows, interval, name, signature] = levels.at(-1).split('#');
     const perSheet = columns * rows;
-    return {
+    const board = {
       width: +width, height: +height, count: +frames,
       seconds: +interval / 1000 || duration / frames,
+      columns: +columns, perSheet,
+      sheet: number => url.replace('$L', levels.length - 1).replace('$N', name.replace('$M', number)) + '&sigh=' + signature,
       // Each picture is a sheet of many frames, shifted so only one shows. The last sheet can be smaller, so size it once loaded
       image: index => {
         const column = index % columns;
         const row = Math.floor((index % perSheet) / columns);
-        const src = url.replace('$L', levels.length - 1).replace('$N', name.replace('$M', Math.floor(index / perSheet))) + '&sigh=' + signature;
-        const img = el('img', { alt: '', src, style: `left:${-column * 100}%;top:${-row * 100}%` });
+        const img = el('img', { alt: '', src: board.sheet(Math.floor(index / perSheet)), style: `left:${-column * 100}%;top:${-row * 100}%` });
         img.onload = () => { img.style.width = `${img.naturalWidth / width * 100}%`; };
         return img;
       },
     };
+    return board;
   };
 
   const showReal = (tile, url) => {
@@ -253,13 +266,13 @@
     video.pause();
   };
   // Whether the video got there
-  const goTo = async (time, stopped) => {
+  const goTo = async (time, stopped, patience = 8000) => {
     const video = getVideo();
     video.currentTime = time;
     // Watch the state, not the event: the event can belong to an earlier jump
     const began = Date.now();
     let nudges = 0;
-    while ((video.seeking || video.readyState < 2) && Date.now() - began < 8000 && !stopped()) {
+    while ((video.seeking || video.readyState < 2) && Date.now() - began < patience && !stopped()) {
       // YouTube doesn't always load a part it wasn't asked for, so ask its player if this takes long
       if (Date.now() - began > 600 + nudges * 2000) { nudges++; getPlayer().seekTo(time, true); }
       await new Promise(resolve => setTimeout(resolve, 10));
@@ -290,11 +303,87 @@
   };
   const partAt = (list, time) => list.findLastIndex(each => each.start <= time + 0.001);
 
+  // Scenes: frames that look alike belong together, and a scene lasts until the look changes
+  const shrinker = el('canvas', { width: 16, height: 9 }).getContext('2d', { willReadFrequently: true });
+  const shrink = (source, x, y, width, height) => {
+    shrinker.drawImage(source, x, y, width, height, 0, 0, 16, 9);
+    return shrinker.getImageData(0, 0, 16, 9).data;
+  };
+  const difference = (a, b, limit = Infinity) => {
+    let sum = 0;
+    for (let i = 0; i < a.length && sum <= limit; i++) sum += Math.abs(a[i] - b[i]); // the fourth of every pixel is always equal
+    return sum;
+  };
+  const ALIKE = 28 * 16 * 9 * 3; // 28 of 255 apart on average. Tuned by eye on talking videos with cutaways
+  const COLORS = ['#ff8a3d', '#b388ff', '#ff5fa2', '#2dd4d4', '#e05252', '#c9a66b'];
+  const findScenes = () => {
+    const times = [...tinies.keys()].sort((a, b) => a - b);
+    const looks = [];
+    const lookOf = times.map((time, i) => {
+      const tiny = tinies.get(time);
+      let look = looks.find(each => difference(each.tiny, tiny, ALIKE) <= ALIKE);
+      if (!look) looks.push(look = { tiny, length: 0 });
+      look.length += (times[i + 1] ?? duration * 100) - time;
+      return look;
+    });
+    // Only looks that keep coming back count. Everything else is one kind, or a montage would be a scene per frame
+    const lasting = looks.filter(look => look.length >= duration * 2).sort((a, b) => b.length - a.length).slice(0, COLORS.length);
+    const rest = { length: 0 };
+    for (const look of looks) if (!lasting.includes(look)) rest.length += look.length;
+    // The commonest kind gets no color, so what stands out is what's different
+    const colors = new Map(lasting.map((look, i) => [look, COLORS[rest.length > lasting[0].length ? i : i - 1]]));
+    colors.set(rest, rest.length > (lasting[0]?.length ?? 0) ? undefined : '#aaa');
+    scenes = [];
+    let last;
+    times.forEach((time, i) => {
+      const kind = colors.has(lookOf[i]) ? lookOf[i] : rest;
+      if (kind === last) return;
+      last = kind;
+      if (scenes.length) scenes.at(-1).end = time / 100;
+      scenes.push({ start: scenes.length ? time / 100 : 0, end: duration, color: colors.get(kind) });
+    });
+    paintScenes();
+  };
+  const paintScenes = () => {
+    sceneButton.hidden = scenes.length < 2;
+    ribbon.replaceChildren(...scenes.filter(scene => scene.color).map(scene => {
+      const piece = el('div');
+      piece.style.cssText = `left:${scene.start / duration * 100}%;width:${(scene.end - scene.start) / duration * 100}%;background:${scene.color}`;
+      return piece;
+    }));
+    shown.tiles.forEach((tile, i) => {
+      tile.querySelector('.scene')?.remove();
+      const color = scenes[partAt(scenes, shown.times[i])]?.color;
+      if (!color) return;
+      const bar = el('div', { className: 'scene' });
+      bar.style.background = color;
+      tile.querySelector('time').before(bar);
+    });
+  };
+  // YouTube's preview frames are enough for a first answer, without touching the video
+  const readBoard = async () => {
+    const board = getStoryboard();
+    if (!board) return;
+    const seen = tinies; // stays this video's, even if another one opens meanwhile
+    await Promise.all(Array.from({ length: Math.ceil(board.count / board.perSheet) }, async (_, number) => {
+      const sheet = el('img', { crossOrigin: 'anonymous', src: board.sheet(number) }); // or its pixels can't be read
+      await sheet.decode();
+      for (let i = 0; i < board.perSheet && number * board.perSheet + i < board.count; i++) {
+        const time = keyOf((number * board.perSheet + i) * board.seconds);
+        const row = Math.floor(i / board.columns);
+        if (!seen.has(time)) seen.set(time, shrink(sheet, i % board.columns * board.width, row * board.height, board.width, board.height));
+      }
+    }));
+    if (seen !== tinies) return;
+    findScenes();
+  };
+
   // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
   const capture = async (tiles, note) => {
     const run = ++captureRun;
     const video = getVideo();
     hold();
+    const seen = tinies;
     const kept = frames; // stays this video's, even if another one opens before a picture is ready
     const canvas = el('canvas');
     const stopped = () => run !== captureRun || adShowing();
@@ -322,6 +411,7 @@
         showReal(tile, url);
       };
       try {
+        seen.set(keyOf(time), shrink(canvas, 0, 0, canvas.width, canvas.height));
         canvas.toBlob(keep, 'image/jpeg', 0.85);
       } catch { // YouTube's backup streams can be shown but not copied
         refused = true;
@@ -333,6 +423,7 @@
       : refused ? "This video's frames can't be read right now. Striped frames are stand-ins"
       : failures === 3 ? "Stopped because YouTube isn't loading this part. Striped frames are stand-ins" : note;
     putBack();
+    findScenes(); // closer frames can show more scenes
   };
 
   // Which moments to show, and what to tell the user about them
@@ -427,8 +518,9 @@
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     layOut(times.length, aspect, clock(times.at(-1), decimals).length);
-    const chosen = partAt(chapters, start);
-    const tips = [part && `Chapter ${chosen + 1} of ${chapters.length}: ${chapters[chosen].title}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
+    const chosen = partAt(part === 'chapter' ? chapters : scenes, start);
+    const about = { chapter: () => `Chapter ${chosen + 1} of ${chapters.length}: ${chapters[chosen].title}`, scene: () => `Scene ${chosen + 1} of ${scenes.length}` }[part];
+    const tips = [about && `${about()}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
     note = tips.filter(Boolean).join('. ');
     status.textContent = note;
 
@@ -463,6 +555,7 @@
     grid.replaceChildren(preview, ...tiles);
     grid.scrollTop = 0;
     shown = { times, tiles, gap };
+    paintScenes();
     if (missing.length) capture(missing, note); else putBack();
   };
 
@@ -641,6 +734,41 @@
     if (!chapters.length) status.textContent = 'This video has no chapters';
     else if (chapters[index]) showPart('chapter', chapters[index]);
   };
+  const showScene = async index => {
+    if (scenes.length < 2) { status.textContent = 'No scene changes found so far'; return; }
+    if (!scenes[index] || adShowing()) return;
+    const { start: from, end: until } = scenes[index];
+    if (await sharpen([from, until])) showPart('scene', scenes[partAt(scenes, from)]);
+  };
+  // Finds when scenes really change, by halving the time between the frames on either side until a third of a second is left
+  const sharpen = async edges => {
+    const run = ++captureRun;
+    const stopped = () => run !== captureRun || adShowing();
+    const video = getVideo();
+    for (const edge of edges) {
+      const times = [...tinies.keys()].sort((a, b) => a - b);
+      let later = keyOf(edge);
+      let earlier = times[times.indexOf(later) - 1];
+      if (earlier === undefined) continue; // the start or end of the video
+      const [before, after] = [tinies.get(earlier), tinies.get(later)];
+      while (later - earlier > 34) {
+        status.textContent = 'Finding exactly where this scene starts and ends';
+        hold();
+        const middle = Math.round((earlier + later) / 2);
+        if (!await goTo(middle / 100, stopped, 1500) || stopped()) break;
+        let tiny;
+        try { tiny = shrink(video, 0, 0, video.videoWidth, video.videoHeight); } catch { break; } // YouTube's backup streams can't be read
+        // Counts as whichever side it's closer to, so a crossfade doesn't become a scene of its own
+        const isBefore = difference(tiny, before) < difference(tiny, after);
+        if (isBefore) earlier = middle; else later = middle;
+        tinies.set(middle, isBefore ? before : after);
+      }
+      if (run !== captureRun) return false;
+    }
+    putBack();
+    findScenes();
+    return true;
+  };
   const showAround = minutes => {
     if (adShowing()) return; // the time is the ad's
     leavePeek();
@@ -661,6 +789,7 @@
   countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   chapterButton.onclick = () => showChapter(partAt(chapters, position()));
+  sceneButton.onclick = () => showScene(partAt(scenes, position()));
   wholeButton.onclick = showWhole;
   closeButton.onclick = () => dialog.close();
   timeline.onpointerdown = event => {
@@ -712,6 +841,8 @@
       videoId = id;
       frames.forEach(url => URL.revokeObjectURL(url));
       frames = new Map();
+      tinies = new Map();
+      scenes = [];
       duration = 0;
     }
     if (duration !== video.duration || isAround) {
@@ -724,6 +855,8 @@
     shown = { times: [], tiles: [], gap: 0 };
     follow();
     chapters = getChapters();
+    if (!tinies.size) readBoard();
+    paintScenes();
     chapterButton.hidden = !chapters.length;
     ticks.replaceChildren(...chapters.slice(1).map(chapter => {
       const tick = el('div', { className: 'tick' });
