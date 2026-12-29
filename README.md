@@ -45,9 +45,10 @@ The settings button, next to the X, chooses how scenes are found:
 | Choice | How it compares frames | What it needs |
 |---|---|---|
 | Colors and layout | By their colors, instantly | Nothing |
+| DINOv2 | By what's in them | A download of about 40 MB, once. It runs in your browser |
 | EmbeddingGemma 2 | By what's in them | [Ollama](https://ollama.com) on your computer, and `ollama pull embeddinggemma-2:440m-q8_0-text-vision` |
 
-EmbeddingGemma 2 shows the color version first and replaces it when it's done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far it is. If it fails, the grid keeps using colors and tells you why.
+The last two show the color version first and replace it when they're done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far they are. If one of them fails, the grid keeps using colors and tells you why.
 
 The script asks for permission to contact other addresses only so it can reach Ollama wherever you run it.
 
