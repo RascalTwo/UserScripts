@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.0.1
+// @version      1.0.2
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -177,6 +177,14 @@
     if (tile === zoomed && !zoom.hidden) fillZoom();
   };
 
+  // Sizes the canvas here because the video has no size until it loads. Setting a size clears it, so only when it changed
+  const drawVideo = (canvas, maxWidth) => {
+    const video = getVideo();
+    const width = Math.round(Math.min(video.videoWidth, maxWidth));
+    const height = Math.round(width * video.videoHeight / video.videoWidth);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    canvas.getContext('2d').drawImage(video, 0, 0, width, height);
+  };
   // Whether the video got there
   const goTo = async (time, stopped) => {
     const video = getVideo();
@@ -197,10 +205,10 @@
     const run = ++captureRun;
     const video = getVideo();
     const kept = frames; // stays this video's, even if another one opens before a picture is ready
-    const scale = 480 / Math.max(video.videoWidth, video.videoHeight);
-    const canvas = el('canvas', { width: video.videoWidth * scale, height: video.videoHeight * scale });
+    const canvas = el('canvas');
     const stopped = () => run !== captureRun || getPlayer()?.classList.contains('ad-showing');
     let failures = 0; // in a row
+    let refused = false;
     for (const [i, { time, tile }] of tiles.entries()) {
       status.textContent = `Reading ${tiles.length} new frames, ${i} done. Striped ones are stand-ins until then. ${note}`;
       const loaded = await goTo(time, stopped);
@@ -210,8 +218,8 @@
         continue;
       }
       failures = 0;
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob(blob => {
+      drawVideo(canvas, Math.min(480, 480 * video.videoWidth / video.videoHeight));
+      const keep = blob => {
         if (!blob) return; // the browser couldn't save it, so it stays marked as a stand-in
         const url = URL.createObjectURL(blob);
         kept.set(keyOf(time), url);
@@ -221,10 +229,17 @@
           URL.revokeObjectURL(oldUrl);
         }
         showReal(tile, url);
-      }, 'image/jpeg', 0.85);
+      };
+      try {
+        canvas.toBlob(keep, 'image/jpeg', 0.85);
+      } catch { // YouTube's backup streams can be shown but not copied
+        refused = true;
+        break;
+      }
     }
     if (run !== captureRun) return;
     status.textContent = stopped() ? 'Stopped because an ad started. Striped frames are stand-ins'
+      : refused ? "This video's frames can't be read right now. Striped frames are stand-ins"
       : failures === 3 ? "Stopped because YouTube isn't loading this part. Striped frames are stand-ins" : note;
     video.currentTime = home;
   };
