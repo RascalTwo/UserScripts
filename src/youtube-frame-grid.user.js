@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.1.0
+// @version      1.1.1
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -130,13 +130,13 @@
     #yt-frame-grid .tile { position: relative; overflow: hidden; padding: 0; border: 0; border-radius: 4px; background: #222; }
     #yt-frame-grid img { position: absolute; max-width: none; pointer-events: none; }
     #yt-frame-grid .real { inset: 0; width: 100%; height: 100%; }
-    #yt-frame-grid .tile time { position: absolute; right: 3px; bottom: 3px; padding: 1px 4px; border-radius: 3px; background: #000d; color: #fff; font-size: 13px; }
+    #yt-frame-grid .tile time { position: absolute; right: 3px; bottom: 3px; padding: 0 0.3em; border-radius: 3px; background: #000b; color: #fff; font-size: var(--label); line-height: 1.2; }
     #yt-frame-grid .tile::after { content: ''; position: absolute; inset: 0; border: 1px solid #fff3; border-radius: 4px; }
     #yt-frame-grid .waiting time { z-index: 1; }
     #yt-frame-grid .waiting img { opacity: 0.35; filter: grayscale(1); }
     #yt-frame-grid .waiting::after { border: 1px dashed #fffa; background: repeating-linear-gradient(135deg, #fff3 0 3px, #0000 3px 10px); }
     #yt-frame-grid .tiny .tile { border-radius: 1px; }
-    #yt-frame-grid .tiny time { display: none; }
+    #yt-frame-grid .unlabelled .tile time { display: none; }
     #yt-frame-grid .tiny .tile::after { border-width: 0; border-radius: 1px; }
     #yt-frame-grid .preview { position: relative; }
     #yt-frame-grid .screen { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; }
@@ -316,7 +316,7 @@
   const secondsApart = board => (settings.seconds === 'instant' ? board?.seconds ?? Math.max(1, duration / 25) : settings.seconds);
 
   // Sizes the frames to fit around the video, which covers a square block of n by n of them so it keeps their shape
-  const layOut = (count, aspect, gap) => {
+  const layOut = (count, aspect, labelLength) => {
     const { clientWidth: W, clientHeight: H } = grid;
     const space = settings.fit && count > 150 ? 1 : 4;
     const blockIn = (columns, rows) => Math.max(1, Math.min(columns, Math.round(rows * settings.preview)));
@@ -344,9 +344,13 @@
     const middle = size => Math.floor((size - block) / 2) + 1;
     preview.style.gridArea = `${middle(best.rows)} / ${middle(best.columns)} / span ${block} / span ${block}`;
     screenWidth = block * (width + space) * devicePixelRatio;
-    grid.classList.toggle('tiny', width < (gap < 1 ? 64 : 48)); // too small for a time label, so it shows on hover
+    // Labels cover at most a tenth of a frame. Under 9px they're unreadable, so they only show on hover
+    const label = Math.min(13, Math.sqrt(0.1 * width * height / (1.2 * (0.56 * labelLength + 0.6))));
+    grid.style.setProperty('--label', `${label}px`);
+    grid.classList.toggle('unlabelled', label < 9);
+    grid.classList.toggle('tiny', width < 48);
     zoomAspect = width < 160 ? aspect : 0;
-    relayOut = () => layOut(count, aspect, gap);
+    relayOut = () => layOut(count, aspect, labelLength);
   };
   let relayOut;
   let screenWidth = 0;
@@ -366,7 +370,7 @@
     amountText.textContent = settings.byCount ? `frames, one every ${+gap.toFixed(2)}s` : `seconds, ${times.length} frame${times.length === 1 ? '' : 's'}`;
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
-    layOut(times.length, aspect, gap);
+    layOut(times.length, aspect, clock(times.at(-1), decimals).length);
     if (zoomAspect) note = `${note ? note + '. ' : ''}Point at a frame to enlarge it`;
     status.textContent = note;
 
