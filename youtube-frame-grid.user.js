@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.4.0
+// @version      1.4.1
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -81,18 +81,29 @@
     node.append(...children);
     return node;
   };
-  const secondsButton = el('button', { textContent: 'Seconds apart' });
-  const countButton = el('button', { textContent: 'Number of frames' });
+  // Drawn on a 24 by 24 square
+  const icon = path => {
+    const make = (tag, attributes, ...children) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      node.append(...children);
+      return node;
+    };
+    return make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, make('path', { d: path }));
+  };
+  const iconButton = (path, title, props) => el('button', { title, ariaLabel: title, ...props }, icon(path));
+  const secondsButton = iconButton('M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 2', 'Choose how many seconds apart the frames are');
+  const countButton = iconButton('M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', 'Choose how many frames to show');
   const amountInput = el('input', { type: 'number', min: 0, step: 'any' });
   const amountText = el('span');
   const presets = el('div', { className: 'presets' });
-  const fitInput = el('input', { type: 'checkbox' });
-  const wholeButton = el('button', { textContent: 'Whole video', title: 'R does this and goes back to Auto' });
-  const closeButton = el('button', { textContent: 'Close (Esc)' });
+  const fitButton = iconButton('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'Fit every frame on one screen');
+  const wholeButton = el('button', { textContent: 'All', title: 'Show the whole video. R does this too, and goes back to Auto' });
+  const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    el('div', { className: 'gap' }), el('label', {}, fitInput, ' Fit on one screen'), wholeButton, closeButton);
+    el('div', { className: 'gap' }), wholeButton, fitButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
@@ -117,18 +128,19 @@
     #yt-frame-grid { box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 12px 16px; border: 0; background: #0f0f0f; color: #f1f1f1; font: 14px Roboto, Arial, sans-serif; }
     #yt-frame-grid[open] { display: flex; flex-direction: column; gap: 8px; }
     #yt-frame-grid .bar, #yt-frame-grid .range { display: flex; align-items: center; gap: 16px; flex: none; }
-    #yt-frame-grid .bar { gap: 10px; flex-wrap: wrap; }
+    #yt-frame-grid .bar { gap: 8px; flex-wrap: wrap; }
     #yt-frame-grid .bar span, #yt-frame-grid .status { color: #bbb; }
     #yt-frame-grid .status { flex: none; height: 18px; }
+    #yt-frame-grid svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #yt-frame-grid .pair, #yt-frame-grid .presets { display: flex; gap: 4px; }
-    #yt-frame-grid .bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-    #yt-frame-grid input[type=checkbox] { width: 18px; height: 18px; margin: 0; accent-color: #3ea6ff; }
+    #yt-frame-grid .pair { gap: 0; border-radius: 8px; background: #272727; }
     #yt-frame-grid .bar button[aria-pressed=true] { background: #3ea6ff; color: #0f0f0f; }
     #yt-frame-grid .gap { flex: 1; }
     #yt-frame-grid button, #yt-frame-grid input { font: inherit; color: inherit; }
     #yt-frame-grid button { cursor: pointer; }
-    #yt-frame-grid .bar button { padding: 7px 10px; border: 0; border-radius: 8px; background: #272727; }
-    #yt-frame-grid input[type=number] { box-sizing: border-box; width: 84px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid .bar button { padding: 7px 9px; border: 0; border-radius: 8px; background: #272727; }
+    #yt-frame-grid input[type=number] { box-sizing: border-box; width: 52px; padding: 6px 4px; text-align: center; appearance: textfield; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid input[type=number]::-webkit-inner-spin-button { display: none; }
     #yt-frame-grid output { min-width: 56px; text-align: center; font-variant-numeric: tabular-nums; }
     #yt-frame-grid .timeline { position: relative; flex: 1; height: 48px; margin: 0 6px; cursor: crosshair; touch-action: none; user-select: none; }
     #yt-frame-grid .strip { display: flex; height: 100%; overflow: hidden; border-radius: 4px; background: #222; }
@@ -388,7 +400,7 @@
     const video = getVideo();
     const aspect = board ? board.width / board.height : video.videoWidth / video.videoHeight;
     let { times, gap, note } = pickTimes(board);
-    amountText.textContent = settings.byCount ? `frames, one every ${+gap.toFixed(2)}s` : `seconds, ${times.length} frame${times.length === 1 ? '' : 's'}`;
+    amountText.textContent = settings.byCount ? `frames, ${+gap.toFixed(2)}s apart` : `s, ${times.length} frame${times.length === 1 ? '' : 's'}`;
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     layOut(times.length, aspect, clock(times.at(-1), decimals).length);
@@ -521,10 +533,11 @@
       button.onclick = () => { Object.assign(settings, { byCount: false, seconds }); sync(); };
       return button;
     };
-    const useful = PRESETS.filter(seconds => (end - start) / seconds >= 4 && (end - start) / seconds <= MAX_FRAMES);
+    let useful = PRESETS.filter(seconds => (end - start) / seconds >= 4 && (end - start) / seconds <= MAX_FRAMES);
+    if (board && settings.seconds !== board.seconds) useful = useful.filter(seconds => seconds !== board.seconds); // Auto is the same
     const focused = [...presets.children].indexOf(document.activeElement);
     presets.replaceChildren(
-      ...(board ? [preset('instant', `Auto (${+board.seconds.toFixed(2)}s)`, true)] : []),
+      ...(board ? [preset('instant', 'Auto', true)] : []),
       ...useful.map(seconds => preset(seconds, seconds < 60 ? `${seconds}s` : `${seconds / 60}m`, board && isMultiple(seconds, board.seconds))),
     );
     presets.children[focused]?.focus();
@@ -546,7 +559,7 @@
     countButton.ariaPressed = String(settings.byCount);
     amountInput.ariaLabel = settings.byCount ? 'Number of frames' : 'Seconds apart';
     if (!typing) showAmount();
-    fitInput.checked = settings.fit;
+    fitButton.ariaPressed = String(settings.fit);
     drawPresets();
     save();
     clearTimeout(drawTimer);
@@ -604,7 +617,7 @@
   amountInput.onblur = showAmount;
   secondsButton.onclick = () => { settings.byCount = false; sync(); amountInput.select(); };
   countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
-  fitInput.onchange = () => { settings.fit = fitInput.checked; sync(); };
+  fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   wholeButton.onclick = showWhole;
   closeButton.onclick = () => dialog.close();
   timeline.onpointerdown = event => {
