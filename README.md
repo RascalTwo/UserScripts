@@ -31,6 +31,7 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 - Choose how many seconds apart the frames are, or how many you want.
 - Drag from one frame to another, or across the timeline, to look at only that part. **Whole video** goes back.
 - Drag the chosen part of the timeline, or the tab under it, to slide it along.
+- Right-click a frame to see every second around it, up to the frames on either side. Right-click again or press **Esc** to go back.
 - Press **R** to go back to the whole video at the automatic spacing.
 - Drag the corner of the video to resize it, or click it to pause.
 - Point at a small frame to enlarge it.

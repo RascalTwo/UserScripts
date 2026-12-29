@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.3.0
+// @version      1.4.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -37,6 +37,7 @@
         if (minutes) showAround(minutes); else dialog.close();
       }
       if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
+      if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
       const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[event.key];
       if (step && event.target === resizer) { event.preventDefault(); resizePreview(settings.preview + step); }
       return;
@@ -59,6 +60,7 @@
   let home = null; // where to put the video back, while a capture is moving it
   let resume = false; // whether to play it again once it's back
   let captureRun = 0; // changing it stops the capture in progress
+  let peek = null; // what to go back to after a closer look around one frame
   let drawTimer;
   let shown = { times: [], tiles: [], gap: 0 }; // what the grid is showing
   // Frames already read from this video, by hundredths of a second. JPEGs, because thousands of raw images would fill memory
@@ -170,7 +172,7 @@
     return minutes >= 60 ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${s}` : `${minutes}:${s}`;
   };
 
-  const save = () => localStorage.setItem('yt-frame-grid', JSON.stringify(settings));
+  const save = () => localStorage.setItem('yt-frame-grid', JSON.stringify({ ...settings, ...peek?.settings }));
   const keyOf = time => Math.round(time * 100);
   const isMultiple = (value, of) => Math.abs(value / of - Math.round(value / of)) < 0.001;
 
@@ -384,7 +386,8 @@
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     layOut(times.length, aspect, clock(times.at(-1), decimals).length);
-    if (zoomAspect) note = `${note ? note + '. ' : ''}Point at a frame to enlarge it`;
+    const tips = [note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
+    note = tips.filter(Boolean).join('. ');
     status.textContent = note;
 
     const missing = [];
@@ -550,12 +553,36 @@
     sync();
   };
 
+  const leavePeek = () => {
+    if (!peek) return;
+    ({ start, end, isAround } = peek);
+    Object.assign(settings, peek.settings);
+    peek = null;
+  };
+  // Right-clicking a frame shows what's between the frames on either side of it, and doing it again goes back
+  grid.oncontextmenu = event => {
+    const time = shown.times[shown.tiles.indexOf(event.target.closest('.tile'))];
+    if (!peek && time === undefined) return;
+    event.preventDefault();
+    if (peek) { leavePeek(); sync(); return; }
+    const { gap } = shown;
+    peek = { start, end, isAround, settings: { byCount: settings.byCount, seconds: settings.seconds } };
+    // Every second for the usual 5 or 10 apart, and never so many that reading them takes long
+    Object.assign(settings, { byCount: false, seconds: gap < 5 ? gap / 5 : Math.max(1, gap / 10) });
+    setRange(time - gap, time + gap + 0.01); // a hair more, so the frame at the end shows too
+  };
+  const showWhole = () => {
+    leavePeek();
+    setRange(0, duration);
+  };
   const showDefault = () => {
+    leavePeek();
     Object.assign(settings, { byCount: false, seconds: 'instant' });
     setRange(0, duration);
   };
   const showAround = minutes => {
     if (adShowing()) return; // the time is the ad's
+    leavePeek();
     setRange(position() - minutes * 60, position() + minutes * 60);
     isAround = true;
   };
@@ -572,7 +599,7 @@
   secondsButton.onclick = () => { settings.byCount = false; sync(); amountInput.select(); };
   countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
   fitInput.onchange = () => { settings.fit = fitInput.checked; sync(); };
-  wholeButton.onclick = () => setRange(0, duration);
+  wholeButton.onclick = showWhole;
   closeButton.onclick = () => dialog.close();
   timeline.onpointerdown = event => {
     if (event.target.tagName === 'INPUT') return; // the two ends handle themselves
@@ -628,6 +655,7 @@
   dialog.addEventListener('close', () => {
     captureRun++;
     clearTimeout(drawTimer);
+    leavePeek(); // so the next G opens the grid it came from
     zoom.hidden = true;
     putBack();
   });
