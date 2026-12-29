@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.1.1
+// @version      1.2.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -86,7 +86,7 @@
   const endInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'End' });
   const startLabel = el('output');
   const endLabel = el('output');
-  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end' }, strip, before, after, playhead, startInput, endInput);
+  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, playhead, startInput, endInput);
   const range = el('div', { className: 'range' }, startLabel, timeline, endLabel);
   const grid = el('div', { className: 'grid' });
   // A copy of the picture, because YouTube's player breaks if its video is moved out of it
@@ -126,7 +126,7 @@
     #yt-frame-grid input[type=range]:focus-visible { outline: none; }
     #yt-frame-grid input[type=range]:focus-visible::-webkit-slider-thumb { background: #3ea6ff; }
     #yt-frame-grid input[type=range]:focus-visible::-moz-range-thumb { background: #3ea6ff; }
-    #yt-frame-grid .grid { flex: 1; min-height: 0; display: grid; place-content: safe center; overflow-y: auto; }
+    #yt-frame-grid .grid { flex: 1; min-height: 0; display: grid; place-content: safe center; overflow-y: auto; user-select: none; }
     #yt-frame-grid .tile { position: relative; overflow: hidden; padding: 0; border: 0; border-radius: 4px; background: #222; }
     #yt-frame-grid img { position: absolute; max-width: none; pointer-events: none; }
     #yt-frame-grid .real { inset: 0; width: 100%; height: 100%; }
@@ -142,6 +142,7 @@
     #yt-frame-grid .screen { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; }
     #yt-frame-grid canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
     #yt-frame-grid .resizer { position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px 0; background: linear-gradient(135deg, #0000 50%, #f1f1f1 50% 58%, #0000 58% 68%, #f1f1f1 68% 76%, #0000 76%) #000a; cursor: nwse-resize; touch-action: none; }
+    #yt-frame-grid .choosing .tile:not(.chosen) { opacity: 0.3; }
     #yt-frame-grid .zoom { position: fixed; overflow: hidden; border: 2px solid #3ea6ff; border-radius: 8px; background: #222; box-shadow: 0 4px 24px #000; pointer-events: none; }
     #yt-frame-grid .zoom.waiting::after { content: ''; position: absolute; inset: 0; border: 0; }
     #yt-frame-grid .zoom time { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: #000d; font-size: 15px; }
@@ -435,6 +436,36 @@
       resizePreview(from + 2 * (Math.abs(x) > Math.abs(y) ? x : y) / box.height);
     };
     resizer.onlostpointercapture = () => { resizer.onpointermove = null; };
+  };
+
+  // Dragging from one frame to another shows only that part
+  grid.onpointerdown = event => {
+    const { times, tiles, gap } = shown;
+    const from = tiles.indexOf(event.target.closest('.tile'));
+    if (from < 0 || event.button) return;
+    const oldStatus = status.textContent;
+    let first = from;
+    let last = from;
+    grid.onpointermove = move => {
+      const to = tiles.indexOf(document.elementFromPoint(move.clientX, move.clientY)?.closest('.tile'));
+      if (to < 0 || (to === from && !grid.classList.contains('choosing'))) return;
+      grid.setPointerCapture(event.pointerId); // from here on it's a drag, so letting go doesn't click a frame
+      [first, last] = [Math.min(from, to), Math.max(from, to)];
+      grid.classList.add('choosing');
+      tiles.forEach((tile, i) => tile.classList.toggle('chosen', i >= first && i <= last));
+      status.textContent = first === last ? 'Let go here to cancel' : `Let go to show only ${clock(times[first], 1)} to ${clock(Math.min(duration, times[last] + gap), 1)}`;
+    };
+    const stop = () => {
+      grid.onpointermove = grid.onpointerup = grid.onpointercancel = null;
+      if (!grid.classList.contains('choosing')) return;
+      grid.classList.remove('choosing');
+      status.textContent = oldStatus;
+    };
+    grid.onpointerup = () => {
+      stop();
+      if (first !== last) setRange(times[first], times[last] + gap);
+    };
+    grid.onpointercancel = stop;
   };
 
   // Small frames get a bigger look while pointed at

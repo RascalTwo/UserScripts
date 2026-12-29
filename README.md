@@ -28,7 +28,7 @@ YouTube handles some of these on Shorts by itself now. The script covers the who
 Press **G** on a video or Short. The video keeps playing in the middle of the grid. Click a frame to jump to it, or press **G** or **Esc** to close the grid and keep watching.
 
 - Choose how many seconds apart the frames are, or how many you want.
-- Drag across the timeline to look at only part of the video.
+- Drag from one frame to another, or across the timeline, to look at only that part. **Whole video** goes back.
 - Drag the corner of the video to resize it, or click it to pause.
 - Point at a small frame to enlarge it.
 
