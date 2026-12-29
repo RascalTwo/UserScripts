@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.2.1
+// @version      1.3.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -31,20 +31,26 @@
 
   const isTyping = event => event.composedPath().some(node => node.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName));
   const onKey = event => {
-    if (event.ctrlKey || event.altKey || event.metaKey) return;
-    const isG = event.key.toLowerCase() === 'g';
+    const isG = event.key.toLowerCase() === 'g' || (event.altKey && event.code === 'KeyG'); // Option+G types © on a Mac
+    if (event.metaKey || (!isG && (event.ctrlKey || event.altKey))) return;
+    // How much to show either side of the current moment, or 0 for the whole video
+    const minutes = event.altKey ? 10 : event.ctrlKey ? 5 : event.shiftKey ? 1 : 0;
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
       if (event.type !== 'keydown') return;
-      if (isG) { event.preventDefault(); dialog.close(); }
+      if (isG) {
+        event.preventDefault();
+        if (minutes) showAround(minutes); else dialog.close();
+      }
+      if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
       const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[event.key];
       if (step && event.target === resizer) { event.preventDefault(); resizePreview(settings.preview + step); }
       return;
     }
-    if (!isG || event.shiftKey || isTyping(event) || !getVideo() || !(onShorts() || location.pathname === '/watch')) return;
+    if (!isG || isTyping(event) || !getVideo() || !(onShorts() || location.pathname === '/watch')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.type === 'keydown') openGrid();
+    if (event.type === 'keydown') openGrid(minutes);
   };
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);
@@ -55,6 +61,7 @@
   let duration = 0;
   let start = 0;
   let end = 0;
+  let isAround = false; // whether the chosen part came from showAround, so a plain G goes back to the whole video
   let home = null; // where to put the video back, while a capture is moving it
   let resume = false; // whether to play it again once it's back
   let captureRun = 0; // changing it stops the capture in progress
@@ -78,7 +85,7 @@
   const amountText = el('span');
   const presets = el('div', { className: 'presets' });
   const fitInput = el('input', { type: 'checkbox' });
-  const wholeButton = el('button', { textContent: 'Whole video' });
+  const wholeButton = el('button', { textContent: 'Whole video', title: 'R does this and goes back to Auto' });
   const closeButton = el('button', { textContent: 'Close (Esc)' });
   const status = el('div', { className: 'status', role: 'status' });
   const bar = el('div', { className: 'bar' },
@@ -543,9 +550,20 @@
     drawTimer = setTimeout(() => { if (dialog.open) drawGrid(); }, 200);
   };
   const setRange = (a, b) => {
+    isAround = false;
     start = Math.max(0, Math.min(a, b, duration - 0.1));
     end = Math.min(duration, Math.max(a, b, start + 0.1));
     sync();
+  };
+
+  const showDefault = () => {
+    Object.assign(settings, { byCount: false, seconds: 'instant' });
+    setRange(0, duration);
+  };
+  const showAround = minutes => {
+    if (adShowing()) return; // the time is the ad's
+    setRange(position() - minutes * 60, position() + minutes * 60);
+    isAround = true;
   };
 
   startInput.oninput = () => setRange(Math.min(+startInput.value, end - 0.1), end);
@@ -586,7 +604,7 @@
     strip.replaceChildren(...Array.from({ length: cells }, (_, i) => el('div', { className: 'cell' }, board.image(Math.floor((i + 0.5) / cells * board.count)))));
   };
 
-  const openGrid = () => {
+  const openGrid = minutes => {
     const player = getPlayer();
     const video = getVideo();
     // Live streams have no end to divide up, and during an ad the video is the ad
@@ -600,16 +618,17 @@
       frames = new Map();
       duration = 0;
     }
-    if (duration !== video.duration) {
+    if (duration !== video.duration || isAround) {
       duration = startInput.max = endInput.max = video.duration;
       start = 0;
       end = duration;
+      isAround = false;
     }
     grid.replaceChildren();
     shown = { times: [], tiles: [], gap: 0 };
     follow();
     drawStrip();
-    sync();
+    if (minutes) showAround(minutes); else sync();
     amountInput.select(); // ready to type a number straight away
   };
   dialog.addEventListener('close', () => {
