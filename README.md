@@ -39,6 +39,8 @@ It doesn't open on live streams or during ads.
 
 **YouTube copy frame** adds a **Copy to clipboard** button to paused videos and Shorts. **IMDb copy image** adds one to the photo viewer. They are separate scripts that work the same way.
 
+YouTube frames are copied in the best quality the video has, whatever quality you're watching. That takes a few seconds to load for the first copy after a pause. If you play or move the video before it's ready, you get the frame in the quality you were watching.
+
 **Ctrl+C** (⌘C on a Mac) does the same as the button. If you've selected text or are typing, it copies text as usual.
 
 Copy as many images as you like. They reach the clipboard 5 seconds apart, so whatever you're collecting them with has time to pick each one up.
