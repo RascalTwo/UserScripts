@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.2.0
+// @version      1.2.1
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -88,11 +88,12 @@
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
   const playhead = el('div', { className: 'playhead' });
+  const mover = el('div', { className: 'mover', title: 'Drag to slide this part along' });
   const startInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'Start' });
   const endInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'End' });
   const startLabel = el('output');
   const endLabel = el('output');
-  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, playhead, startInput, endInput);
+  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, playhead, mover, startInput, endInput);
   const range = el('div', { className: 'range' }, startLabel, timeline, endLabel);
   const grid = el('div', { className: 'grid' });
   // A copy of the picture, because YouTube's player breaks if its video is moved out of it
@@ -124,6 +125,10 @@
     #yt-frame-grid .strip { display: flex; height: 100%; overflow: hidden; border-radius: 4px; background: #222; }
     #yt-frame-grid .cell { position: relative; flex: 1; overflow: hidden; }
     #yt-frame-grid .outside { position: absolute; top: 0; bottom: 0; background: #000b; pointer-events: none; }
+    #yt-frame-grid .mover { position: absolute; top: 0; bottom: 0; cursor: grab; }
+    #yt-frame-grid .mover:active { cursor: grabbing; }
+    #yt-frame-grid .mover::after { content: ''; position: absolute; top: calc(100% + 1px); left: 50%; width: 100%; min-width: 40px; height: 9px; border-radius: 4px; background: #aaa; transform: translateX(-50%); }
+    #yt-frame-grid .mover:is(:hover, :active)::after { background: #3ea6ff; }
     #yt-frame-grid .playhead { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: #f5c518; pointer-events: none; }
     #yt-frame-grid input[type=range] { appearance: none; position: absolute; left: -6px; top: 0; width: calc(100% + 12px); height: 48px; margin: 0; background: none; pointer-events: none; }
     #yt-frame-grid input[type=range]::-webkit-slider-thumb { ${thumb} }
@@ -524,6 +529,8 @@
     startLabel.textContent = clock(start, 1);
     endLabel.textContent = clock(end, 1);
     before.style.cssText = `left:0;width:${percent(start)}`;
+    mover.hidden = end - start > duration - 0.2; // nowhere to slide to
+    mover.style.cssText = `left:${percent(start)};width:${percent(end - start)}`;
     after.style.cssText = `right:0;width:${percent(duration - end)}`;
     secondsButton.ariaPressed = String(!settings.byCount);
     countButton.ariaPressed = String(settings.byCount);
@@ -560,8 +567,16 @@
     const box = timeline.getBoundingClientRect();
     const timeAt = x => Math.max(0, Math.min(1, (x - box.left) / box.width)) * duration;
     const from = event.clientX;
+    const [oldStart, oldEnd] = [start, end];
+    const slide = x => {
+      const by = Math.max(-oldStart, Math.min(duration - oldEnd, (x - from) / box.width * duration));
+      setRange(oldStart + by, oldEnd + by);
+    };
     timeline.setPointerCapture(event.pointerId);
-    timeline.onpointermove = move => { if (Math.abs(move.clientX - from) > 4) setRange(timeAt(from), timeAt(move.clientX)); };
+    timeline.onpointermove = move => {
+      if (event.target === mover) slide(move.clientX);
+      else if (Math.abs(move.clientX - from) > 4) setRange(timeAt(from), timeAt(move.clientX));
+    };
     timeline.onlostpointercapture = () => { timeline.onpointermove = null; };
   };
 
