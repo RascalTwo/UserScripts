@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.0.2
+// @version      1.1.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -29,7 +29,10 @@
     const isG = event.key.toLowerCase() === 'g';
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
-      if (isG && event.type === 'keydown') { event.preventDefault(); dialog.close(); }
+      if (event.type !== 'keydown') return;
+      if (isG) { event.preventDefault(); dialog.close(); }
+      const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[event.key];
+      if (step && event.target === resizer) { event.preventDefault(); resizePreview(settings.preview + step); }
       return;
     }
     if (!isG || event.shiftKey || isTyping(event) || !getVideo() || !(onShorts() || location.pathname === '/watch')) return;
@@ -46,16 +49,17 @@
   let duration = 0;
   let start = 0;
   let end = 0;
-  let home = 0; // where the video was when the grid opened
-  let resumeOnClose = false;
+  let home = null; // where to put the video back, while a capture is moving it
+  let resume = false; // whether to play it again once it's back
   let captureRun = 0; // changing it stops the capture in progress
   let drawTimer;
+  let shown = { times: [], tiles: [], gap: 0 }; // what the grid is showing
   // Frames already read from this video, by hundredths of a second. JPEGs, because thousands of raw images would fill memory
   let frames = new Map();
   const MAX_KEPT = 5000;
   const PRESETS = [0.5, 1, 2, 5, 10, 30, 60, 300];
-  // seconds: 'instant' means as close together as YouTube's own preview frames allow
-  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
+  // seconds: 'instant' means as close together as YouTube's own preview frames allow. preview: the video's share of the grid's height
+  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
 
   const el = (tag, props = {}, ...children) => {
     const node = Object.assign(document.createElement(tag), props);
@@ -85,6 +89,11 @@
   const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end' }, strip, before, after, playhead, startInput, endInput);
   const range = el('div', { className: 'range' }, startLabel, timeline, endLabel);
   const grid = el('div', { className: 'grid' });
+  // A copy of the picture, because YouTube's player breaks if its video is moved out of it
+  const screen = el('canvas');
+  const playButton = el('button', { className: 'screen', ariaLabel: 'Play or pause', title: 'Play or pause' }, screen);
+  const resizer = el('button', { className: 'resizer', ariaLabel: 'Video size, arrow keys change it', title: 'Drag to resize the video' });
+  const preview = el('div', { className: 'preview' }, playButton, resizer);
   const zoom = el('div', { className: 'zoom', hidden: true });
   const dialog = el('dialog', { id: 'yt-frame-grid', ariaLabel: 'Frame grid' }, bar, range, status, grid, zoom);
   const thumb = 'appearance: none; pointer-events: auto; box-sizing: border-box; width: 12px; height: 48px; border: 0; border-radius: 4px; background: #f1f1f1; cursor: ew-resize;';
@@ -129,6 +138,10 @@
     #yt-frame-grid .tiny .tile { border-radius: 1px; }
     #yt-frame-grid .tiny time { display: none; }
     #yt-frame-grid .tiny .tile::after { border-width: 0; border-radius: 1px; }
+    #yt-frame-grid .preview { position: relative; }
+    #yt-frame-grid .screen { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; }
+    #yt-frame-grid canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+    #yt-frame-grid .resizer { position: absolute; right: 0; bottom: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px 0; background: linear-gradient(135deg, #0000 50%, #f1f1f1 50% 58%, #0000 58% 68%, #f1f1f1 68% 76%, #0000 76%) #000a; cursor: nwse-resize; touch-action: none; }
     #yt-frame-grid .zoom { position: fixed; overflow: hidden; border: 2px solid #3ea6ff; border-radius: 8px; background: #222; box-shadow: 0 4px 24px #000; pointer-events: none; }
     #yt-frame-grid .zoom.waiting::after { content: ''; position: absolute; inset: 0; border: 0; }
     #yt-frame-grid .zoom time { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: #000d; font-size: 15px; }
@@ -185,6 +198,16 @@
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
     canvas.getContext('2d').drawImage(video, 0, 0, width, height);
   };
+  const position = () => home ?? getVideo().currentTime;
+  const adShowing = () => getPlayer()?.classList.contains('ad-showing');
+  // Pauses the video so its frames can be read, and remembers what to put back
+  const hold = () => {
+    if (home !== null) return;
+    const video = getVideo();
+    home = video.currentTime;
+    resume = !video.paused;
+    video.pause();
+  };
   // Whether the video got there
   const goTo = async (time, stopped) => {
     const video = getVideo();
@@ -199,18 +222,30 @@
     }
     return !video.seeking && video.readyState >= 2;
   };
+  // Undoes what a capture did to the video
+  const putBack = () => {
+    const video = getVideo();
+    // Not the player's seekTo: it can be ignored while a capture's own seek is still loading
+    if (home !== null && video) {
+      video.currentTime = home;
+      if (resume) video.play();
+    }
+    home = null;
+    resume = false;
+  };
 
-  // Reads real frames by moving the paused video, for spots YouTube has no preview frame for
+  // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
   const capture = async (tiles, note) => {
     const run = ++captureRun;
     const video = getVideo();
+    hold();
     const kept = frames; // stays this video's, even if another one opens before a picture is ready
     const canvas = el('canvas');
-    const stopped = () => run !== captureRun || getPlayer()?.classList.contains('ad-showing');
+    const stopped = () => run !== captureRun || adShowing();
     let failures = 0; // in a row
     let refused = false;
     for (const [i, { time, tile }] of tiles.entries()) {
-      status.textContent = `Reading ${tiles.length} new frames, ${i} done. Striped ones are stand-ins until then. ${note}`;
+      status.textContent = `Reading ${tiles.length} new frames, ${i} done. Striped ones are stand-ins until then${resume ? ', and the video waits' : ''}. ${note}`;
       const loaded = await goTo(time, stopped);
       if (stopped()) break;
       if (!loaded) { // so it stays marked as a stand-in
@@ -241,7 +276,7 @@
     status.textContent = stopped() ? 'Stopped because an ad started. Striped frames are stand-ins'
       : refused ? "This video's frames can't be read right now. Striped frames are stand-ins"
       : failures === 3 ? "Stopped because YouTube isn't loading this part. Striped frames are stand-ins" : note;
-    video.currentTime = home;
+    putBack();
   };
 
   // Which moments to show, and what to tell the user about them
@@ -280,6 +315,47 @@
   };
   const secondsApart = board => (settings.seconds === 'instant' ? board?.seconds ?? Math.max(1, duration / 25) : settings.seconds);
 
+  // Sizes the frames to fit around the video, which covers a square block of n by n of them so it keeps their shape
+  const layOut = (count, aspect, gap) => {
+    const { clientWidth: W, clientHeight: H } = grid;
+    const space = settings.fit && count > 150 ? 1 : 4;
+    const blockIn = (columns, rows) => Math.max(1, Math.min(columns, Math.round(rows * settings.preview)));
+    // Use whichever column count gives the biggest tiles that all fit
+    let best = { width: 0 };
+    for (let columns = 1; columns <= count + 1; columns++) {
+      let rows = Math.ceil((count + 1) / columns);
+      while (columns * rows - blockIn(columns, rows) ** 2 < count) rows++;
+      const width = Math.min((W - space * (columns - 1)) / columns, (H - space * (rows - 1)) / rows * aspect);
+      if (width > best.width) best = { columns, width, rows };
+    }
+    const readable = aspect > 1 ? 110 : 72;
+    if (!settings.fit && best.width < readable) {
+      const columns = Math.floor((W - 16 + space) / (readable + space)); // 16 leaves room for the scrollbar
+      const width = (W - 16 + space) / columns - space;
+      best = { columns, width, rows: Math.max(1, Math.floor((H + space) / (width / aspect + space))) }; // the rows in view before scrolling
+    }
+    const width = Math.max(1, best.width - 0.01); // a hair less, so rounding can't cause a scrollbar
+    const height = width / aspect;
+    grid.style.gap = `${space}px`;
+    grid.style.overflowY = settings.fit ? 'hidden' : 'auto';
+    grid.style.gridTemplateColumns = `repeat(${best.columns}, ${width}px)`;
+    grid.style.gridAutoRows = `${height}px`;
+    const block = blockIn(best.columns, best.rows);
+    const middle = size => Math.floor((size - block) / 2) + 1;
+    preview.style.gridArea = `${middle(best.rows)} / ${middle(best.columns)} / span ${block} / span ${block}`;
+    screenWidth = block * (width + space) * devicePixelRatio;
+    grid.classList.toggle('tiny', width < (gap < 1 ? 64 : 48)); // too small for a time label, so it shows on hover
+    zoomAspect = width < 160 ? aspect : 0;
+    relayOut = () => layOut(count, aspect, gap);
+  };
+  let relayOut;
+  let screenWidth = 0;
+  const resizePreview = share => {
+    settings.preview = Math.max(0.15, Math.min(0.9, share));
+    save();
+    relayOut?.();
+  };
+
   const drawGrid = () => {
     captureRun++;
     zoom.hidden = true;
@@ -287,39 +363,17 @@
     const video = getVideo();
     const aspect = board ? board.width / board.height : video.videoWidth / video.videoHeight;
     let { times, gap, note } = pickTimes(board);
-    const shown = times.length;
-    amountText.textContent = settings.byCount ? `frames, one every ${+gap.toFixed(2)}s` : `seconds, ${shown} frame${shown === 1 ? '' : 's'}`;
-    const current = home >= start && home <= end ? times.findLastIndex(time => time <= home + 0.001) : -1;
+    amountText.textContent = settings.byCount ? `frames, one every ${+gap.toFixed(2)}s` : `seconds, ${times.length} frame${times.length === 1 ? '' : 's'}`;
 
-    // Use whichever column count gives the biggest tiles that all fit
-    const { clientWidth: W, clientHeight: H } = grid;
-    const space = settings.fit && shown > 150 ? 1 : 4;
-    let best = { columns: 1, width: 0 };
-    for (let columns = 1; columns <= shown; columns++) {
-      const rows = Math.ceil(shown / columns);
-      const width = Math.min((W - space * (columns - 1)) / columns, (H - space * (rows - 1)) / rows * aspect);
-      if (width > best.width) best = { columns, width };
-    }
-    const readable = aspect > 1 ? 110 : 72;
-    if (!settings.fit && best.width < readable) {
-      const columns = Math.floor((W - 16 + space) / (readable + space)); // 16 leaves room for the scrollbar
-      best = { columns, width: (W - 16 + space) / columns - space };
-    }
-    const width = Math.max(1, best.width - 0.01); // a hair less, so rounding can't cause a scrollbar
-    grid.style.gap = `${space}px`;
-    grid.style.overflowY = settings.fit ? 'hidden' : 'auto';
-    grid.style.gridTemplateColumns = `repeat(${best.columns}, ${width}px)`;
-    grid.style.gridAutoRows = `${width / aspect}px`;
-    grid.classList.toggle('tiny', width < (gap < 1 ? 64 : 48)); // too small for a time label, so it shows on hover
-    zoomAspect = width < 160 ? aspect : 0;
+    const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
+    layOut(times.length, aspect, gap);
     if (zoomAspect) note = `${note ? note + '. ' : ''}Point at a frame to enlarge it`;
     status.textContent = note;
 
-    const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     const missing = [];
-    const tiles = times.map((time, i) => {
+    const tiles = times.map(time => {
       const label = clock(time, decimals);
-      const tile = el('button', { className: i === current ? 'tile now' : 'tile', ariaLabel: `Go to ${label}` }, el('time', { textContent: label }));
+      const tile = el('button', { className: 'tile', ariaLabel: `Go to ${label}` }, el('time', { textContent: label }));
       const url = frames.get(keyOf(time));
       if (url) {
         showReal(tile, url);
@@ -331,15 +385,52 @@
         }
       }
       tile.onclick = () => {
+        if (adShowing()) { status.textContent = 'An ad is playing. Pick a frame once it ends'; return; }
+        if (home === null) resume = !getVideo().paused; // otherwise a capture has it paused, and resume already says
         home = time;
-        resumeOnClose = false; // stay paused on the chosen frame
         dialog.close();
       };
       return tile;
     });
-    grid.replaceChildren(...tiles);
+    grid.replaceChildren(preview, ...tiles);
     grid.scrollTop = 0;
-    if (missing.length) capture(missing, note);
+    shown = { times, tiles, gap };
+    if (missing.length) capture(missing, note); else putBack();
+  };
+
+  // Keeps the picture, the playhead and the current frame's outline up with the video
+  const follow = () => {
+    if (!dialog.open) return;
+    requestAnimationFrame(follow);
+    const video = getVideo();
+    if (!video) return;
+    if (home === null && video.readyState >= 2) drawVideo(screen, screenWidth);
+    if (adShowing()) return; // the time is the ad's
+    const time = position();
+    playhead.style.left = `${time / duration * 100}%`;
+    const now = shown.tiles[time >= start && time <= end ? shown.times.findLastIndex(each => each <= time + 0.001) : -1];
+    const marked = grid.querySelector('.now');
+    if (now === marked) return;
+    marked?.classList.remove('now');
+    now?.classList.add('now');
+  };
+  playButton.onclick = () => {
+    const video = getVideo();
+    if (home !== null) resume = !resume; // a capture has it paused, so this decides what happens after
+    else if (video.paused) video.play();
+    else video.pause();
+  };
+  resizer.onpointerdown = event => {
+    resizer.setPointerCapture(event.pointerId);
+    const box = grid.getBoundingClientRect();
+    const [fromX, fromY, from] = [event.clientX, event.clientY, preview.offsetHeight / box.height];
+    // The video stays centred, so it grows by twice what the corner moves
+    resizer.onpointermove = move => {
+      const x = (move.clientX - fromX) * preview.offsetHeight / preview.offsetWidth;
+      const y = move.clientY - fromY;
+      resizePreview(from + 2 * (Math.abs(x) > Math.abs(y) ? x : y) / box.height);
+    };
+    resizer.onlostpointercapture = () => { resizer.onpointermove = null; };
   };
 
   // Small frames get a bigger look while pointed at
@@ -393,7 +484,6 @@
     endLabel.textContent = clock(end, 1);
     before.style.cssText = `left:0;width:${percent(start)}`;
     after.style.cssText = `right:0;width:${percent(duration - end)}`;
-    playhead.style.left = percent(home);
     secondsButton.ariaPressed = String(!settings.byCount);
     countButton.ariaPressed = String(settings.byCount);
     amountInput.ariaLabel = settings.byCount ? 'Number of frames' : 'Seconds apart';
@@ -446,9 +536,6 @@
     // Live streams have no end to divide up, and during an ad the video is the ad
     if (!Number.isFinite(video.duration) || player.classList.contains('ad-showing')) return;
     if (!dialog.isConnected) document.body.append(style, dialog);
-    resumeOnClose = !video.paused;
-    video.pause();
-    home = video.currentTime;
     dialog.showModal();
     const id = player.getPlayerResponse()?.videoDetails?.videoId;
     if (id !== videoId) {
@@ -463,6 +550,8 @@
       end = duration;
     }
     grid.replaceChildren();
+    shown = { times: [], tiles: [], gap: 0 };
+    follow();
     drawStrip();
     sync();
     amountInput.select(); // ready to type a number straight away
@@ -471,11 +560,9 @@
     captureRun++;
     clearTimeout(drawTimer);
     zoom.hidden = true;
-    const video = getVideo();
-    if (!video) return;
-    // Not the player's seekTo: it can be ignored while a capture's own seek is still loading
-    if (Math.abs(video.currentTime - home) > 0.001) video.currentTime = home;
-    if (resumeOnClose) video.play();
+    putBack();
   });
+  // The video can end and YouTube move on to the next one while the grid is open
+  document.addEventListener('yt-navigate-start', () => dialog.close());
   window.addEventListener('resize', () => { if (dialog.open) { drawStrip(); sync(); } });
 })();

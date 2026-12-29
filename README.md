@@ -25,13 +25,14 @@ YouTube handles some of these on Shorts by itself now. The script covers the who
 
 ## YouTube frame grid
 
-Press **G** on a video or Short. Click a frame to jump to it, or press **G** or **Esc** to go back to where you were.
+Press **G** on a video or Short. The video keeps playing in the middle of the grid. Click a frame to jump to it, or press **G** or **Esc** to close the grid and keep watching.
 
 - Choose how many seconds apart the frames are, or how many you want.
 - Drag across the timeline to look at only part of the video.
+- Drag the corner of the video to resize it, or click it to pause.
 - Point at a small frame to enlarge it.
 
-Spacings marked ⚡ show instantly, because they use the preview images YouTube already has. Anything closer together has to be read from the video itself, about 10 frames a second at best. Until a frame is read, a striped grey stand-in takes its place.
+Spacings marked ⚡ show instantly, because they use the preview images YouTube already has. Anything closer together has to be read from the video itself, about 10 frames a second at best. The video pauses while that happens. Until a frame is read, a striped grey stand-in takes its place.
 
 It doesn't open on live streams or during ads.
 
