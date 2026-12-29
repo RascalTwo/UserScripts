@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.6.0
+// @version      1.7.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -12,7 +12,11 @@
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @noframes
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      127.0.0.1
+// @connect      localhost
+// @connect      *
 // ==/UserScript==
 
 (() => {
@@ -37,6 +41,7 @@
     const minutes = event.altKey ? 10 : event.ctrlKey ? 5 : event.shiftKey ? 1 : 0;
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
+      if (event.target === ollamaInput || panel.matches(':popover-open')) return; // typing, or Esc closing the settings
       if (event.type !== 'keydown') return;
       if (isG) {
         event.preventDefault();
@@ -84,10 +89,22 @@
   let frames = new Map();
   // Every frame seen so far shrunk to 16 by 9 pixels, by hundredths of a second, to tell which ones look alike
   let tinies = new Map();
+  // What a model makes of those same frames, for the smarter ways to compare them
+  let meanings = new Map();
+  let hasMeanings = false; // once every preview frame has one. Until then, scenes go by tinies
+  let meaningRun = 0; // changing it stops the model in progress
   const MAX_KEPT = 5000;
   const PRESETS = [0.5, 1, 2, 5, 10, 30, 60, 300];
-  // seconds: 'instant' means as close together as YouTube's own preview frames allow. preview: the video's share of the grid's height
-  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
+  // seconds: 'instant' means as close together as YouTube's own preview frames allow. preview: the video's share of the grid's height.
+  // scenes: how to tell which frames look alike, one of DETECTORS
+  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, scenes: 'colors', ollama: 'http://127.0.0.1:11434', ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
+
+  const OLLAMA_MODEL = 'embeddinggemma-2:440m-q8_0-text-vision';
+  // apart: how different two frames can be and still count as alike. Tuned on a hand-labeled reaction video
+  const DETECTORS = {
+    colors: { name: 'Colors and layout', about: 'Instant, nothing to download' },
+    ollama: { name: 'EmbeddingGemma 2 in Ollama', about: 'Better too. Runs on your own computer, and sends it the preview pictures', apart: 0.195, batch: 16 },
+  };
 
   const el = (tag, props = {}, ...children) => {
     const node = Object.assign(document.createElement(tag), props);
@@ -114,11 +131,22 @@
   const wholeButton = el('button', { textContent: 'All', title: 'Show the whole video. R does this too, and goes back to Auto' });
   const chapterButton = el('button', { textContent: 'Chapter', title: 'Show only this chapter, or press C. Then \u2190 and \u2192 go to the other chapters' });
   const sceneButton = el('button', { textContent: 'Scene', title: 'Show only this scene, or press S. Then \u2190 and \u2192 go to the other scenes' });
+  const ollamaInput = el('input', { type: 'url', ariaLabel: 'Address of Ollama' });
+  const detectorStatus = el('div', { className: 'detector-status' });
+  const detectorInputs = Object.entries(DETECTORS).map(([value, { name }]) => el('input', { type: 'radio', name: 'yt-frame-grid-scenes', value, ariaLabel: name }));
+  const panel = el('div', { id: 'yt-frame-grid-settings', popover: 'auto', role: 'group', ariaLabel: 'How to find scenes' },
+    el('b', { textContent: 'How to find scenes' }),
+    ...detectorInputs.map(input => el('label', {}, input, el('span', {}, DETECTORS[input.value].name, el('small', { textContent: DETECTORS[input.value].about })))),
+    ollamaInput, detectorStatus);
+  const settingsButton = iconButton('M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', 'Settings', { popoverTargetElement: panel });
   const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
+  const sceneBar = el('progress', { hidden: true, ariaLabel: 'Finding scenes' });
+  const sceneText = el('span');
+  const line = el('div', { className: 'line' }, status, sceneBar, sceneText);
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, closeButton);
+    el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, settingsButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
@@ -140,15 +168,18 @@
   const resizer = el('button', { className: 'resizer', ariaLabel: 'Video size, arrow keys change it', title: 'Drag to resize the video' });
   const preview = el('div', { className: 'preview' }, playButton, resizer);
   const zoom = el('div', { className: 'zoom', hidden: true });
-  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, status, grid, zoom);
+  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, line, grid, zoom, panel);
   const thumb = 'appearance: none; pointer-events: auto; box-sizing: border-box; width: 12px; height: 48px; border: 0; border-radius: 4px; background: #f1f1f1; cursor: ew-resize;';
   const style = el('style', { textContent: `
     #yt-frame-grid { box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 12px 16px; border: 0; background: #0f0f0f; color: #f1f1f1; font: 14px Roboto, Arial, sans-serif; }
     #yt-frame-grid[open] { display: flex; flex-direction: column; gap: 8px; }
     #yt-frame-grid .bar, #yt-frame-grid .range { display: flex; align-items: center; gap: 16px; flex: none; }
     #yt-frame-grid .bar { gap: 8px; flex-wrap: wrap; }
-    #yt-frame-grid .bar span, #yt-frame-grid .status { color: #bbb; }
-    #yt-frame-grid .status { flex: none; height: 18px; }
+    #yt-frame-grid .bar span, #yt-frame-grid .line { color: #bbb; }
+    #yt-frame-grid .line { display: flex; flex: none; align-items: center; gap: 8px; height: 18px; white-space: nowrap; }
+    #yt-frame-grid .status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    #yt-frame-grid progress { width: 160px; height: 12px; accent-color: #3ea6ff; }
+    #yt-frame-grid progress:not([hidden]) + span { color: #fff; }
     #yt-frame-grid svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #yt-frame-grid .pair, #yt-frame-grid .presets { display: flex; gap: 4px; }
     #yt-frame-grid .pair { gap: 0; border-radius: 8px; background: #272727; }
@@ -167,9 +198,16 @@
     #yt-frame-grid .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: #3ddc84; pointer-events: none; }
     #yt-frame-grid .ribbon { position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 5px; pointer-events: none; }
     #yt-frame-grid .ribbon div { position: absolute; top: 0; bottom: 0; min-width: 2px; }
+    #yt-frame-grid-settings { position: fixed; inset: 56px 16px auto auto; box-sizing: border-box; width: 380px; margin: 0; padding: 16px; border: 1px solid #555; border-radius: 12px; background: #212121; color: #f1f1f1; box-shadow: 0 4px 24px #000; }
+    #yt-frame-grid-settings label { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
+    #yt-frame-grid-settings input[type=radio] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #3ea6ff; }
+    #yt-frame-grid-settings small { display: block; margin-top: 2px; color: #bbb; font-size: 13px; }
+    #yt-frame-grid-settings input[type=url] { box-sizing: border-box; width: calc(100% - 28px); margin: 8px 0 0 28px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid-settings .detector-status { margin-top: 12px; color: #bbb; overflow-wrap: anywhere; }
+    #yt-frame-grid-settings .detector-status:empty { display: none; }
     #yt-frame-grid .scene { position: absolute; left: 0; right: 0; bottom: 0; height: min(5px, 15%); }
     #yt-frame-grid .tip { position: absolute; z-index: 1; top: calc(100% + 12px); max-width: 400px; padding: 3px 8px; border-radius: 4px; background: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
-    #yt-frame-grid .range:has(.tip:not([hidden])) + .status { visibility: hidden; }
+    #yt-frame-grid .range:has(.tip:not([hidden])) + .line .status { visibility: hidden; }
     #yt-frame-grid .mover { position: absolute; top: 0; bottom: 0; cursor: grab; }
     #yt-frame-grid .mover:active { cursor: grabbing; }
     #yt-frame-grid .mover::after { content: ''; position: absolute; top: calc(100% + 1px); left: 50%; width: 100%; min-width: 40px; height: 9px; border-radius: 4px; background: #aaa; transform: translateX(-50%); }
@@ -300,7 +338,7 @@
   // From the data the page itself is drawn from, because the player's own data has no chapters
   const getChapters = () => {
     // ytInitialData is there first, but stays the first video's when you go on to another
-    const page = [document.querySelector('ytd-app')?.data?.response, window.ytInitialData]
+    const page = [document.querySelector('ytd-app')?.data?.response, (typeof unsafeWindow === 'undefined' ? window : unsafeWindow).ytInitialData]
       .find(data => data?.currentVideoEndpoint?.watchEndpoint?.videoId === videoId);
     const markers = page?.playerOverlays?.playerOverlayRenderer?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer?.playerBar?.multiMarkersPlayerBarRenderer?.markersMap ?? [];
     const list = ['DESCRIPTION_CHAPTERS', 'AUTO_CHAPTERS'].map(key => markers.find(marker => marker.key === key)?.value.chapters).find(Boolean) ?? [];
@@ -323,12 +361,15 @@
   const ALIKE = 28 * 16 * 9 * 3; // 28 of 255 apart on average. Tuned by eye on talking videos with cutaways
   const COLORS = ['#ff8a3d', '#b388ff', '#ff5fa2', '#2dd4d4', '#e05252', '#c9a66b'];
   const findScenes = () => {
-    const times = [...tinies.keys()].sort((a, b) => a - b);
+    const prints = hasMeanings ? meanings : tinies;
+    const { apart } = DETECTORS[settings.scenes];
+    const alike = hasMeanings ? (a, b) => 1 - a.reduce((sum, value, i) => sum + value * b[i], 0) <= apart : (a, b) => difference(a, b, ALIKE) <= ALIKE;
+    const times = [...prints.keys()].sort((a, b) => a - b);
     const looks = [];
     const lookOf = times.map((time, i) => {
-      const tiny = tinies.get(time);
-      let look = looks.find(each => difference(each.tiny, tiny, ALIKE) <= ALIKE);
-      if (!look) looks.push(look = { tiny, length: 0 });
+      const print = prints.get(time);
+      let look = looks.find(each => alike(each.print, print));
+      if (!look) looks.push(look = { print, length: 0 });
       look.length += (times[i + 1] ?? duration * 100) - time;
       return look;
     });
@@ -370,18 +411,92 @@
   const readBoard = async () => {
     const board = getStoryboard();
     if (!board) return;
-    const seen = tinies; // stays this video's, even if another one opens meanwhile
+    const [seen, places] = [tinies, previews]; // stay this video's, even if another one opens meanwhile
     await Promise.all(Array.from({ length: Math.ceil(board.count / board.perSheet) }, async (_, number) => {
       const sheet = el('img', { crossOrigin: 'anonymous', src: board.sheet(number) }); // or its pixels can't be read
       await sheet.decode();
       for (let i = 0; i < board.perSheet && number * board.perSheet + i < board.count; i++) {
         const time = keyOf((number * board.perSheet + i) * board.seconds);
         const row = Math.floor(i / board.columns);
-        if (!seen.has(time)) seen.set(time, shrink(sheet, i % board.columns * board.width, row * board.height, board.width, board.height));
+        const place = [sheet, i % board.columns * board.width, row * board.height, board.width, board.height];
+        places.set(time, place);
+        if (!seen.has(time)) seen.set(time, shrink(...place));
       }
     }));
     if (seen !== tinies) return;
     findScenes();
+    understand();
+  };
+
+  let previews = new Map(); // where to find each preview frame, by hundredths of a second: [sheet, x, y, width, height]
+  const pictureAt = async time => {
+    let place = previews.get(time);
+    if (!place && frames.has(time)) {
+      const img = el('img', { src: frames.get(time) });
+      await img.decode();
+      place = [img, 0, 0, img.naturalWidth, img.naturalHeight];
+    }
+    return place;
+  };
+  const draw = ([source, x, y, width, height], toWidth, toHeight) => {
+    const context = el('canvas', { width: toWidth, height: toHeight }).getContext('2d', { willReadFrequently: true });
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(source, x, y, width, height, 0, 0, toWidth, toHeight);
+    return context;
+  };
+
+  // Each turns pictures into lists of numbers that are close together when the pictures show similar things
+  const describe = {
+    ollama: async pictures => {
+      const input = pictures.map(picture => ({ image: draw(picture, picture[3], picture[4]).canvas.toDataURL('image/jpeg', 0.92).split(',')[1] }));
+      const address = settings.ollama.replace(/\/+$/, '');
+      // Through the userscript manager, because Ollama refuses web pages and browsers ask before a page may reach your computer
+      const { status, responseText } = await new Promise((resolve, reject) => GM_xmlhttpRequest({
+        method: 'POST', url: `${address}/api/embed`, headers: { 'Content-Type': 'application/json' }, timeout: 120000,
+        data: JSON.stringify({ model: OLLAMA_MODEL, input }),
+        onload: resolve, onerror: () => reject(new Error(`Can't reach Ollama at ${address}`)), ontimeout: () => reject(new Error('Ollama took too long')),
+      }));
+      if (status === 404) throw new Error(`Ollama doesn't have the model yet. Run: ollama pull ${OLLAMA_MODEL}`);
+      if (status !== 200) throw new Error(`Ollama answered ${status}: ${responseText.slice(0, 200)}`);
+      return JSON.parse(responseText).embeddings;
+    },
+  };
+
+  // Shows how far the model is, both in the grid and in the settings. No share means it can't tell
+  const showProgress = (text, share) => {
+    detectorStatus.textContent = sceneText.textContent = text;
+    sceneBar.hidden = !text || share === 1;
+    if (share === undefined) sceneBar.removeAttribute('value'); else sceneBar.value = share;
+  };
+  // Has the chosen model look at every frame it hasn't seen yet, then finds the scenes again
+  const understand = async () => {
+    const run = ++meaningRun;
+    const { name, batch } = DETECTORS[settings.scenes];
+    showProgress('', 1);
+    if (settings.scenes === 'colors') return;
+    const stopped = () => run !== meaningRun || !dialog.open; // opening the grid again carries on
+    const seen = meanings;
+    const todo = [...tinies.keys()].filter(time => !seen.has(time) && (previews.has(time) || frames.has(time)));
+    const total = seen.size + todo.length;
+    try {
+      if (todo.length) showProgress(`Finding scenes with ${name}`);
+      for (let i = 0; i < todo.length; i += batch) {
+        const times = todo.slice(i, i + batch);
+        const vectors = await describe[settings.scenes](await Promise.all(times.map(pictureAt)));
+        if (stopped()) return;
+        times.forEach((time, j) => seen.set(time, vectors[j]));
+        showProgress(`Finding scenes with ${name}: ${seen.size} of ${total} frames`, seen.size / total);
+      }
+    } catch (error) {
+      if (stopped()) return;
+      console.error('Could not find scenes with', name, error);
+      showProgress(`${error.message}. Using colors and layout for now`, 1);
+      return;
+    }
+    if (!seen.size) return;
+    hasMeanings = true;
+    findScenes();
+    showProgress(`Scenes found with ${name}`, 1);
   };
 
   // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
@@ -430,6 +545,7 @@
       : failures === 3 ? "Stopped because YouTube isn't loading this part. Striped frames are stand-ins" : note;
     putBack();
     findScenes(); // closer frames can show more scenes
+    understand();
   };
 
   // Which moments to show, and what to tell the user about them
@@ -752,11 +868,13 @@
     const stopped = () => run !== captureRun || adShowing();
     const video = getVideo();
     for (const edge of edges) {
-      const times = [...tinies.keys()].sort((a, b) => a - b);
+      const prints = hasMeanings ? meanings : tinies;
+      const times = [...prints.keys()].sort((a, b) => a - b);
       let later = keyOf(edge);
       let earlier = times[times.indexOf(later) - 1];
       if (earlier === undefined) continue; // the start or end of the video
       const [before, after] = [tinies.get(earlier), tinies.get(later)];
+      const [printBefore, printAfter] = [prints.get(earlier), prints.get(later)];
       while (later - earlier > 34) {
         status.textContent = 'Finding exactly where this scene starts and ends';
         hold();
@@ -768,6 +886,7 @@
         const isBefore = difference(tiny, before) < difference(tiny, after);
         if (isBefore) earlier = middle; else later = middle;
         tinies.set(middle, isBefore ? before : after);
+        prints.set(middle, isBefore ? printBefore : printAfter);
       }
       if (run !== captureRun) return false;
     }
@@ -793,6 +912,23 @@
   amountInput.onblur = showAmount;
   secondsButton.onclick = () => { settings.byCount = false; sync(); amountInput.select(); };
   countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
+  const showDetector = () => {
+    for (const input of detectorInputs) input.checked = input.value === settings.scenes;
+    ollamaInput.value = settings.ollama;
+    ollamaInput.hidden = settings.scenes !== 'ollama';
+  };
+  const setDetector = change => {
+    Object.assign(settings, change);
+    save();
+    showDetector();
+    meanings = new Map();
+    hasMeanings = false;
+    findScenes();
+    understand();
+  };
+  showDetector();
+  for (const input of detectorInputs) input.onchange = () => setDetector({ scenes: input.value });
+  ollamaInput.onchange = () => setDetector({ ollama: ollamaInput.value.trim() || 'http://127.0.0.1:11434' });
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   chapterButton.onclick = () => showChapter(partAt(chapters, position()));
   sceneButton.onclick = () => showScene(partAt(scenes, position()));
@@ -848,6 +984,9 @@
       frames.forEach(url => URL.revokeObjectURL(url));
       frames = new Map();
       tinies = new Map();
+      previews = new Map();
+      meanings = new Map();
+      hasMeanings = false;
       scenes = [];
       duration = 0;
     }
@@ -861,7 +1000,7 @@
     shown = { times: [], tiles: [], gap: 0 };
     follow();
     chapters = getChapters();
-    if (!tinies.size) readBoard();
+    if (tinies.size) understand(); else readBoard();
     paintScenes();
     chapterButton.hidden = !chapters.length;
     ticks.replaceChildren(...chapters.slice(1).map(chapter => {

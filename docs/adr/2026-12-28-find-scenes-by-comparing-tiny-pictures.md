@@ -22,4 +22,6 @@ The cost is that it only sees color and layout. It misses a switch between two s
 
 ## More Information
 
+Models are offered as a choice in [2026-12-28-offer-models-for-finding-scenes.md](2026-12-28-offer-models-for-finding-scenes.md); this stays the default and the fallback.
+
 The threshold was tuned by eye on a reaction video, a talking video and a recorded talk. Revisit the choice if videos that matter are mostly one kind of similar-looking shot.

@@ -40,6 +40,17 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 
 Spacings marked ⚡ show instantly, because they use the preview images YouTube already has. Anything closer together has to be read from the video itself, about 10 frames a second at best. The video pauses while that happens. Until a frame is read, a striped grey stand-in takes its place.
 
+The settings button, next to the X, chooses how scenes are found:
+
+| Choice | How it compares frames | What it needs |
+|---|---|---|
+| Colors and layout | By their colors, instantly | Nothing |
+| EmbeddingGemma 2 | By what's in them | [Ollama](https://ollama.com) on your computer, and `ollama pull embeddinggemma-2:440m-q8_0-text-vision` |
+
+EmbeddingGemma 2 shows the color version first and replaces it when it's done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far it is. If it fails, the grid keeps using colors and tells you why.
+
+The script asks for permission to contact other addresses only so it can reach Ollama wherever you run it.
+
 It doesn't open on live streams or during ads.
 
 ## Copy buttons
