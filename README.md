@@ -32,6 +32,7 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 - Drag from one frame to another, or across the timeline, to look at only that part. **All** goes back.
 - Drag the chosen part of the timeline, or the tab under it, to slide it along.
 - Right-click a frame to see every second around it, up to the frames on either side. Right-click again or press **Esc** to go back.
+- On videos with chapters, green marks show where each one starts. Click a chapter's name to go there. Press **C** to see only the chapter you're in, then **←** and **→** for the others.
 - Press **R** to go back to the whole video at the automatic spacing.
 - Drag the corner of the video to resize it, or click it to pause.
 - Point at a small frame to enlarge it.

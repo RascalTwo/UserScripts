@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.4.1
+// @version      1.5.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -44,6 +44,11 @@
       }
       if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
       if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
+      if (event.key.toLowerCase() === 'c') { event.preventDefault(); showChapter(partAt(chapters, position())); }
+      if (part && event.target.tagName !== 'INPUT' && event.target !== resizer) {
+        if (event.key === 'ArrowLeft') showChapter(partAt(chapters, start) - 1);
+        if (event.key === 'ArrowRight') showChapter(partAt(chapters, end - 0.02) + 1);
+      }
       const step = { ArrowUp: 0.05, ArrowRight: 0.05, ArrowDown: -0.05, ArrowLeft: -0.05 }[event.key];
       if (step && event.target === resizer) { event.preventDefault(); resizePreview(settings.preview + step); }
       return;
@@ -66,6 +71,8 @@
   let home = null; // where to put the video back, while a capture is moving it
   let resume = false; // whether to play it again once it's back
   let captureRun = 0; // changing it stops the capture in progress
+  let chapters = []; // { start, end, title } in seconds
+  let part = null; // 'chapter' while exactly one of them is chosen, for the arrow keys
   let peek = null; // what to go back to after a closer look around one frame
   let drawTimer;
   let shown = { times: [], tiles: [], gap: 0 }; // what the grid is showing
@@ -99,21 +106,24 @@
   const presets = el('div', { className: 'presets' });
   const fitButton = iconButton('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'Fit every frame on one screen');
   const wholeButton = el('button', { textContent: 'All', title: 'Show the whole video. R does this too, and goes back to Auto' });
+  const chapterButton = el('button', { textContent: 'Chapter', title: 'Show only this chapter, or press C. Then \u2190 and \u2192 go to the other chapters' });
   const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    el('div', { className: 'gap' }), wholeButton, fitButton, closeButton);
+    el('div', { className: 'gap' }), chapterButton, wholeButton, fitButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
   const playhead = el('div', { className: 'playhead' });
+  const ticks = el('div');
+  const tip = el('div', { className: 'tip', hidden: true });
   const mover = el('div', { className: 'mover', title: 'Drag to slide this part along' });
   const startInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'Start' });
   const endInput = el('input', { type: 'range', min: 0, step: 0.1, ariaLabel: 'End' });
   const startLabel = el('output');
   const endLabel = el('output');
-  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, playhead, mover, startInput, endInput);
+  const timeline = el('div', { className: 'timeline', title: 'Drag across to choose a part, or drag either end. Dragging across the frames below works too' }, strip, before, after, ticks, playhead, mover, startInput, endInput, tip);
   const range = el('div', { className: 'range' }, startLabel, timeline, endLabel);
   const grid = el('div', { className: 'grid' });
   // A copy of the picture, because YouTube's player breaks if its video is moved out of it
@@ -122,7 +132,7 @@
   const resizer = el('button', { className: 'resizer', ariaLabel: 'Video size, arrow keys change it', title: 'Drag to resize the video' });
   const preview = el('div', { className: 'preview' }, playButton, resizer);
   const zoom = el('div', { className: 'zoom', hidden: true });
-  const dialog = el('dialog', { id: 'yt-frame-grid', ariaLabel: 'Frame grid' }, bar, range, status, grid, zoom);
+  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, status, grid, zoom);
   const thumb = 'appearance: none; pointer-events: auto; box-sizing: border-box; width: 12px; height: 48px; border: 0; border-radius: 4px; background: #f1f1f1; cursor: ew-resize;';
   const style = el('style', { textContent: `
     #yt-frame-grid { box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 12px 16px; border: 0; background: #0f0f0f; color: #f1f1f1; font: 14px Roboto, Arial, sans-serif; }
@@ -146,6 +156,9 @@
     #yt-frame-grid .strip { display: flex; height: 100%; overflow: hidden; border-radius: 4px; background: #222; }
     #yt-frame-grid .cell { position: relative; flex: 1; overflow: hidden; }
     #yt-frame-grid .outside { position: absolute; top: 0; bottom: 0; background: #000b; pointer-events: none; }
+    #yt-frame-grid .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: #3ddc84; pointer-events: none; }
+    #yt-frame-grid .tip { position: absolute; z-index: 1; top: calc(100% + 12px); max-width: 400px; padding: 3px 8px; border-radius: 4px; background: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+    #yt-frame-grid .range:has(.tip:not([hidden])) + .status { visibility: hidden; }
     #yt-frame-grid .mover { position: absolute; top: 0; bottom: 0; cursor: grab; }
     #yt-frame-grid .mover:active { cursor: grabbing; }
     #yt-frame-grid .mover::after { content: ''; position: absolute; top: calc(100% + 1px); left: 50%; width: 100%; min-width: 40px; height: 9px; border-radius: 4px; background: #aaa; transform: translateX(-50%); }
@@ -163,12 +176,15 @@
     #yt-frame-grid img { position: absolute; max-width: none; pointer-events: none; }
     #yt-frame-grid .real { inset: 0; width: 100%; height: 100%; }
     #yt-frame-grid .tile time { position: absolute; right: 3px; bottom: 3px; padding: 0 0.3em; border-radius: 3px; background: #000b; color: #fff; font-size: var(--label); line-height: 1.2; }
+    #yt-frame-grid .name { position: absolute; z-index: 1; left: 0; top: 0; box-sizing: border-box; max-width: 100%; padding: 0 0.4em; border-radius: 0 0 3px 0; background: #3ddc84; color: #0f0f0f; font-size: min(12px, var(--label)); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #yt-frame-grid .name:hover { text-decoration: underline; }
+    #yt-frame-grid .chapter::before { content: ''; position: absolute; z-index: 1; inset: 0 auto 0 0; width: 3px; background: #3ddc84; }
     #yt-frame-grid .tile::after { content: ''; position: absolute; inset: 0; border: 1px solid #fff3; border-radius: 4px; }
     #yt-frame-grid .waiting time { z-index: 1; }
     #yt-frame-grid .waiting img { opacity: 0.35; filter: grayscale(1); }
     #yt-frame-grid .waiting::after { border: 1px dashed #fffa; background: repeating-linear-gradient(135deg, #fff3 0 3px, #0000 3px 10px); }
     #yt-frame-grid .tiny .tile { border-radius: 1px; }
-    #yt-frame-grid .unlabelled .tile time { display: none; }
+    #yt-frame-grid .unlabelled .tile :is(time, .name) { display: none; }
     #yt-frame-grid .tiny .tile::after { border-width: 0; border-radius: 1px; }
     #yt-frame-grid .preview { position: relative; }
     #yt-frame-grid .screen { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; }
@@ -177,6 +193,7 @@
     #yt-frame-grid .choosing .tile:not(.chosen) { opacity: 0.3; }
     #yt-frame-grid .zoom { position: fixed; overflow: hidden; border: 2px solid #3ea6ff; border-radius: 8px; background: #222; box-shadow: 0 4px 24px #000; pointer-events: none; }
     #yt-frame-grid .zoom.waiting::after { content: ''; position: absolute; inset: 0; border: 0; }
+    #yt-frame-grid .zoom .name { font-size: 15px; }
     #yt-frame-grid .zoom time { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: #000d; font-size: 15px; }
     #yt-frame-grid .tile.now::after { border: 3px solid #f5c518; }
     #yt-frame-grid .tile:is(:hover, :focus-visible)::after { border: 3px solid #3ea6ff; }
@@ -266,6 +283,18 @@
     home = null;
     resume = false;
   };
+
+  // From the data the page itself is drawn from, because the player's own data has no chapters
+  const getChapters = () => {
+    // ytInitialData is there first, but stays the first video's when you go on to another
+    const page = [document.querySelector('ytd-app')?.data?.response, window.ytInitialData]
+      .find(data => data?.currentVideoEndpoint?.watchEndpoint?.videoId === videoId);
+    const markers = page?.playerOverlays?.playerOverlayRenderer?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer?.playerBar?.multiMarkersPlayerBarRenderer?.markersMap ?? [];
+    const list = ['DESCRIPTION_CHAPTERS', 'AUTO_CHAPTERS'].map(key => markers.find(marker => marker.key === key)?.value.chapters).find(Boolean) ?? [];
+    const starts = list.map(({ chapterRenderer }) => chapterRenderer.timeRangeStartMillis / 1000);
+    return list.map(({ chapterRenderer }, i) => ({ start: starts[i], end: starts[i + 1] ?? duration, title: chapterRenderer.title.simpleText }));
+  };
+  const partAt = (list, time) => list.findLastIndex(each => each.start <= time + 0.001);
 
   // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
   const capture = async (tiles, note) => {
@@ -404,14 +433,21 @@
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     layOut(times.length, aspect, clock(times.at(-1), decimals).length);
-    const tips = [note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
+    const chosen = partAt(chapters, start);
+    const tips = [part && `Chapter ${chosen + 1} of ${chapters.length}: ${chapters[chosen].title}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
     note = tips.filter(Boolean).join('. ');
     status.textContent = note;
 
     const missing = [];
-    const tiles = times.map(time => {
+    const tiles = times.map((time, i) => {
       const label = clock(time, decimals);
       const tile = el('button', { className: 'tile', ariaLabel: `Go to ${label}` }, el('time', { textContent: label }));
+      const chapter = chapters[partAt(chapters, time)];
+      if (chapter && (i === 0 || partAt(chapters, times[i - 1]) !== partAt(chapters, time))) {
+        tile.classList.add('chapter');
+        tile.ariaLabel += `, ${chapter.title}`;
+        tile.append(el('span', { className: 'name', textContent: chapter.title, title: `Go to where this chapter starts, ${clock(chapter.start)}` }));
+      }
       const url = frames.get(keyOf(time));
       if (url) {
         showReal(tile, url);
@@ -422,10 +458,10 @@
           missing.push({ time, tile });
         }
       }
-      tile.onclick = () => {
+      tile.onclick = event => {
         if (adShowing()) { status.textContent = 'An ad is playing. Pick a frame once it ends'; return; }
         if (home === null) resume = !getVideo().paused; // otherwise a capture has it paused, and resume already says
-        home = time;
+        home = event.target.className === 'name' ? chapter.start : time;
         dialog.close();
       };
       return tile;
@@ -567,6 +603,7 @@
   };
   const setRange = (a, b) => {
     isAround = false;
+    part = null;
     start = Math.max(0, Math.min(a, b, duration - 0.1));
     end = Math.min(duration, Math.max(a, b, start + 0.1));
     sync();
@@ -574,7 +611,7 @@
 
   const leavePeek = () => {
     if (!peek) return;
-    ({ start, end, isAround } = peek);
+    ({ start, end, isAround, part } = peek);
     Object.assign(settings, peek.settings);
     peek = null;
   };
@@ -585,7 +622,7 @@
     event.preventDefault();
     if (peek) { leavePeek(); sync(); return; }
     const { gap } = shown;
-    peek = { start, end, isAround, settings: { byCount: settings.byCount, seconds: settings.seconds } };
+    peek = { start, end, isAround, part, settings: { byCount: settings.byCount, seconds: settings.seconds } };
     // Every second for the usual 5 or 10 apart, and never so many that reading them takes long
     Object.assign(settings, { byCount: false, seconds: gap < 5 ? gap / 5 : Math.max(1, gap / 10) });
     setRange(time - gap, time + gap + 0.01); // a hair more, so the frame at the end shows too
@@ -598,6 +635,17 @@
     leavePeek();
     Object.assign(settings, { byCount: false, seconds: 'instant' });
     setRange(0, duration);
+  };
+  const showPart = (kind, { start, end }) => {
+    leavePeek();
+    setRange(start, end);
+    isAround = true;
+    part = kind;
+    dialog.focus(); // out of the number box, so the arrow keys go to the other parts
+  };
+  const showChapter = index => {
+    if (!chapters.length) status.textContent = 'This video has no chapters';
+    else if (chapters[index]) showPart('chapter', chapters[index]);
   };
   const showAround = minutes => {
     if (adShowing()) return; // the time is the ad's
@@ -618,6 +666,7 @@
   secondsButton.onclick = () => { settings.byCount = false; sync(); amountInput.select(); };
   countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
+  chapterButton.onclick = () => showChapter(partAt(chapters, position()));
   wholeButton.onclick = showWhole;
   closeButton.onclick = () => dialog.close();
   timeline.onpointerdown = event => {
@@ -637,6 +686,19 @@
     };
     timeline.onlostpointercapture = () => { timeline.onpointermove = null; };
   };
+
+  timeline.addEventListener('pointermove', event => {
+    const box = timeline.getBoundingClientRect();
+    const share = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+    const chapter = chapters[partAt(chapters, share * duration)];
+    tip.hidden = !chapter;
+    if (!chapter) return;
+    timeline.title = mover.title = ''; // the browser would show these over the chapter's name
+    tip.textContent = `${clock(chapter.start)} ${chapter.title}`;
+    tip.style.left = `${share * 100}%`;
+    tip.style.transform = `translateX(${-share * 100}%)`; // keeps it on the screen at both ends
+  });
+  timeline.addEventListener('pointerleave', () => { tip.hidden = true; });
 
   const drawStrip = () => {
     const board = getStoryboard();
@@ -667,11 +729,19 @@
     grid.replaceChildren();
     shown = { times: [], tiles: [], gap: 0 };
     follow();
+    chapters = getChapters();
+    chapterButton.hidden = !chapters.length;
+    ticks.replaceChildren(...chapters.slice(1).map(chapter => {
+      const tick = el('div', { className: 'tick' });
+      tick.style.left = `${chapter.start / duration * 100}%`;
+      return tick;
+    }));
     drawStrip();
     if (minutes) showAround(minutes); else sync();
     amountInput.select(); // ready to type a number straight away
   };
   dialog.addEventListener('close', () => {
+    tip.hidden = true;
     captureRun++;
     clearTimeout(drawTimer);
     leavePeek(); // so the next G opens the grid it came from
