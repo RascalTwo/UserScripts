@@ -67,6 +67,7 @@ Searching uses D1, a model that answers questions about pictures. It runs in [Ol
 - It looks at the preview images YouTube already has and any frames the grid has read, so the video doesn't pause. What's only on screen between those is missed. Right-click a result to see the moments around it.
 - With a part of the video chosen, it searches only that part.
 - A 12-minute video takes about 4 seconds on an RTX 4070 Ti SUPER. Longer ones take longer, and so does sharing the graphics card with something else. Closing the grid pauses a search, and opening it again carries on.
+- Ollama unloads the models a minute after the grid last used them. The next search then takes a few seconds longer to start.
 - Some matches will be wrong, most of all when what you want isn't in the video. Frames D1 thinks are unlikely are dimmed.
 
 Finding more like a frame compares whole pictures, so it finds the same person, place or kind of shot rather than one small thing. Its numbers aren't percentages: 1 is the same picture, and even unrelated frames often get 0.7, so the line above the results says what's typical for that video. It uses EmbeddingGemma 2, which you get with `ollama pull embeddinggemma-2:440m-q8_0-text-vision` (about 700 MB). If you have it, searches after the first on a video also check the most promising frames first, so matches show up sooner.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.12.0
+// @version      1.12.1
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -483,7 +483,7 @@
     const address = settings.ollama.replace(/\/+$/, '');
     const { status, responseText } = await new Promise((resolve, reject) => GM_xmlhttpRequest({
       method: 'POST', url: address + path, headers: { 'Content-Type': 'application/json' }, timeout: 120000,
-      data: JSON.stringify(body),
+      data: JSON.stringify({ ...body, keep_alive: '1m' }), // Ollama's usual 5 minutes would hold graphics memory long after the grid is closed
       onload: resolve, onerror: () => reject(new Error(`Can't reach Ollama at ${address}`)), ontimeout: () => reject(new Error('Ollama took too long')),
     }));
     if (status === 404) throw new Error(`Ollama doesn't have the model yet. Run: ollama pull ${body.model}`);
