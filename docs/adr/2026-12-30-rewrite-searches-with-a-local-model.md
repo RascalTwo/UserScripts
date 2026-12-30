@@ -4,7 +4,7 @@ Status: Accepted, 2026-12-30
 
 ## Context and Problem Statement
 
-People know what they want but don't know how to ask D1 for it. Searching a podcast for "a woman" gives every frame of her about 99%, so the best one can't be found. Saying what makes a frame good does work, but it took a long conversation to find that out.
+People know what they want but don't know how to ask D1 for it. When someone is on screen for half a video, naming them gives every one of those frames about 99%, so the best one can't be found. Saying what makes a frame good does work, but that's not obvious.
 
 ## Decision
 
@@ -12,15 +12,16 @@ An **Improve** button has a chat model in Ollama rewrite what was typed. It gets
 
 The model is a setting, because it's the largest one the grid uses and people already have their own. The usual one is Gemma 4 12B.
 
-Measured on 27 hand-labeled frames of one podcast guest, with an uncensored copy of that Gemma. 1 means every good frame ranks above every bad one, and 0.5 is chance:
+Measured on 27 hand-labeled frames of one person in a talk show, with an uncensored copy of that Gemma. 1 means every good frame ranks above every bad one, and 0.5 is chance:
 
-| Typed | As typed | Improved |
+| Vague requests for the best frame of that person | As typed | Improved |
 |---|---|---|
-| one frame that Poteto (the woman) is the most in frame, not blocked | 0.46 | 0.98 |
-| the woman but like the most yes | 0.34 | 0.95 |
-| whats the best frame of her in this podcast | 0.82 | 1.00 |
+| Six used while writing the guide | 0.57 | 0.88 |
+| Six it was only tried on afterwards | 0.70 | 0.95 |
 
-For finding things, such as "is there a yellow mug anywhere?", the typed words already worked as well as the improved ones. That's why it's a button and not a step in every search.
+Two of the twelve stayed weak: one that was taken to mean the whole body, and one that already worked and got worse. The examples in the guide are made up and have nothing to do with the videos it was tested on. An earlier version had one close to a test request and scored 0.98 on that, which only showed that it can copy.
+
+For finding things, the typed words already worked as well as the improved ones. That's why it's a button and not a step in every search.
 
 The cost is another model to download, and about 8 GB of graphics memory while it's loaded.
 

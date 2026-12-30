@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.13.0
+// @version      1.14.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -13,6 +13,8 @@
 // @run-at       document-start
 // @noframes
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @grant        unsafeWindow
 // @connect      127.0.0.1
 // @connect      localhost
@@ -35,7 +37,7 @@
     const minutes = event.altKey ? 10 : event.ctrlKey ? 5 : event.shiftKey ? 1 : 0;
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
-      if (event.target === ollamaInput || event.target === improverInput || panel.matches(':popover-open')) return; // typing, or Esc closing the settings
+      if (event.target === ollamaInput || event.target === improverInput || panel.matches(':popover-open') || pastList.matches(':popover-open')) return; // typing, or Esc closing the settings
       if (event.target === searchInput && event.key !== 'Escape') return;
       if (event.type !== 'keydown') return;
       if (event.key === '/') { event.preventDefault(); searchInput.select(); }
@@ -115,6 +117,8 @@
 
   const OLLAMA_MODEL = 'embeddinggemma-2:440m-q8_0-text-vision';
   const SEARCH_MODEL = 'd1:2b';
+  // build: youtube-frame-grid/prompts.js
+
   // apart: how different two frames can be and still count as alike. Tuned on a hand-labeled reaction video
   const DETECTORS = {
     colors: { name: 'Colors and layout', about: 'Instant, nothing to download' },
@@ -149,7 +153,9 @@
   const sceneButton = el('button', { textContent: 'Scene', title: 'Show only this scene, or press S. Then \u2190 and \u2192 go to the other scenes' });
   const searchInput = el('input', { type: 'search', placeholder: 'Find a frame, like \u201cred car\u201d', ariaLabel: 'Find a frame', title: 'Describe what to look for and press Enter. / goes here. Needs D1 in Ollama' });
   const improveButton = el('button', { type: 'button', textContent: 'Improve', title: 'Turn what you typed into words that work better, with a model in Ollama. You can change them before you search' });
-  const searchForm = el('form', { className: 'search', role: 'search' }, searchInput, improveButton);
+  const pastList = el('div', { id: 'yt-frame-grid-past', popover: 'auto', role: 'group', ariaLabel: 'Past searches' });
+  const pastButton = iconButton('M12 7v5l3 2M4 5v4h4M4.5 9a8 8 0 1 1-.5 4', 'Past and saved searches', { type: 'button', popoverTargetElement: pastList });
+  const searchForm = el('form', { className: 'search', role: 'search' }, searchInput, pastButton, improveButton);
   const momentButton = el('button', { className: 'better', hidden: true, title: 'Read the frames around the top 3 from the video, and find the best of those. The video pauses meanwhile' }, icon('M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'), 'Best moment');
   const searchText = el('span', { role: 'status' });
   const betterButton = el('button', { className: 'better' }, icon('M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'), 'Better scenes');
@@ -194,7 +200,7 @@
   const resizer = el('button', { className: 'resizer', ariaLabel: 'Video size, arrow keys change it', title: 'Drag to resize the video' });
   const preview = el('div', { className: 'preview' }, playButton, resizer);
   const zoom = el('div', { className: 'zoom', hidden: true });
-  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, line, how, grid, zoom, panel);
+  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, line, how, grid, zoom, panel, pastList);
   const thumb = 'appearance: none; pointer-events: auto; box-sizing: border-box; width: 12px; height: 48px; border: 0; border-radius: 4px; background: #f1f1f1; cursor: ew-resize;';
   const style = el('style', { textContent: `
     #yt-frame-grid { box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 12px 16px; border: 0; background: #0f0f0f; color: #f1f1f1; font: 14px Roboto, Arial, sans-serif; }
@@ -230,6 +236,14 @@
     #yt-frame-grid .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: #3ddc84; pointer-events: none; }
     #yt-frame-grid .ribbon { position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 5px; pointer-events: none; }
     #yt-frame-grid .ribbon div { position: absolute; top: 0; bottom: 0; min-width: 2px; }
+    #yt-frame-grid-past { position: fixed; inset: auto; box-sizing: border-box; width: 420px; max-width: calc(100vw - 32px); max-height: 60vh; overflow-y: auto; margin: 0; padding: 8px; border: 1px solid #555; border-radius: 12px; background: #212121; color: #f1f1f1; box-shadow: 0 4px 24px #000; }
+    #yt-frame-grid-past p { margin: 8px; color: #bbb; }
+    #yt-frame-grid-past div { display: flex; }
+    #yt-frame-grid-past button { flex: none; padding: 8px; border: 0; border-radius: 8px; background: none; }
+    #yt-frame-grid-past button:first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+    #yt-frame-grid-past button:hover { background: #3a3a3a; }
+    #yt-frame-grid-past [aria-pressed=true] { color: #f5c518; }
+    #yt-frame-grid-past [aria-pressed=true] svg { fill: currentColor; }
     #yt-frame-grid-settings { position: fixed; inset: 56px 16px auto auto; box-sizing: border-box; width: 380px; margin: 0; padding: 16px; border: 1px solid #555; border-radius: 12px; background: #212121; color: #f1f1f1; box-shadow: 0 4px 24px #000; }
     #yt-frame-grid-settings p { margin: 4px 0 0; }
     #yt-frame-grid-settings label { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
@@ -629,8 +643,6 @@
 
   // Being unsure counts for much more than being unclear, or clear pictures of something else come first
   const worth = ({ match, clearness }) => (match >= 0.5 ? 1 + match ** 4 * clearness : match);
-  const visible = wanted => `Is ${wanted} visible in this picture?`;
-  const clear = wanted => `How clear and close is the view of ${wanted}?`;
   const rank = search => {
     const { scores, todo, wanted, size } = search;
     const ranked = [...scores.keys()].sort((a, b) => worth(scores.get(b)) - worth(scores.get(a)));
@@ -662,10 +674,43 @@
   };
   for (const type of ['pointermove', 'pointerdown', 'wheel']) grid.addEventListener(type, () => { touched = Date.now(); }, { passive: true });
 
+  // Kept by the userscript manager, where YouTube can't read them: { text, saved }, newest first
+  const getPast = () => GM_getValue('searches', []);
+  const setPast = list => {
+    let recent = 0;
+    GM_setValue('searches', list.filter(each => each.saved || ++recent <= 15));
+  };
+  const remember = text => {
+    const list = getPast();
+    setPast([{ text, saved: Boolean(list.find(each => each.text === text)?.saved) }, ...list.filter(each => each.text !== text)]);
+  };
+  const drawPast = () => {
+    const list = getPast();
+    const change = update => { setPast(update(getPast())); drawPast(); (pastList.querySelector('button') ?? pastButton).focus(); };
+    const rows = [...list.filter(each => each.saved), ...list.filter(each => !each.saved)].map(({ text, saved }) => {
+      const use = el('button', { textContent: text, title: 'Search for this again' });
+      const star = iconButton('M12 4l2.5 5.2 5.7.8-4.1 4 1 5.6-5.1-2.7-5.1 2.7 1-5.6-4.1-4 5.7-.8z', saved ? 'Stop saving this' : 'Save this', { ariaPressed: String(saved) });
+      const remove = iconButton('M7 7l10 10M17 7L7 17', 'Remove this');
+      use.onclick = () => { pastList.hidePopover(); searchInput.value = text; search(); };
+      star.onclick = () => change(all => all.map(each => (each.text === text ? { text, saved: !saved } : each)));
+      remove.onclick = () => change(all => all.filter(each => each.text !== text));
+      return el('div', {}, use, star, remove);
+    });
+    pastList.replaceChildren(...(rows.length ? rows : [el('p', { textContent: 'Searches you run show up here. Star the ones to keep' })]));
+  };
+  pastList.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    drawPast();
+    const box = searchForm.getBoundingClientRect();
+    pastList.style.top = `${box.bottom + 4}px`;
+    pastList.style.left = `${Math.max(16, Math.min(box.left, innerWidth - 436))}px`;
+  });
+
   const search = async () => {
-    // Asking for "the clearest frame of a watch" finds fewer watches than "a watch", and clearest comes first anyway
+    // "The clearest frame of" something finds less of it than naming only the thing, and the clearest come first anyway
     const wanted = searchInput.value.trim().replace(/^.*\b(clearest|best|sharpest) (frame|picture|image|shot|view)s? (of|with) /i, '');
     if (!wanted) return;
+    remember(searchInput.value.trim());
     leaveSearch();
     const run = searchRun;
     const stopped = () => run !== searchRun;
@@ -676,25 +721,6 @@
       startSearch(wanted, searchable());
     } catch (error) { showProblem(error, stopped); }
   };
-  // What D1 understands, measured on a podcast: "a woman" can't tell her frames apart, but "with her eyes open and her mouth not blocked by the mic" can
-  const IMPROVE = `You turn what someone wants to see in a video into one search phrase. The phrase is put into this question, which a very small model answers about one still picture at a time: "Is ___ visible in this picture?"
-
-- Start with who or what it is, by how it looks. Never a name: "a woman", "the man in the white sweater".
-- If they want the best, the most or the clearest of something, say what makes a picture good as things you can see in it: eyes open, mouth not blocked by the mic, in sharp focus.
-- "Most in frame", "not blocked", "good shot" or "best" of a person is too vague for the small model. Say it as: eyes open, and face or mouth not blocked by whatever could be in the way (the mic in a podcast or interview, otherwise "anything").
-- If they only want to find something, a few words are enough. Add nothing.
-- The small model can't judge best, good, nice, normal or most, and can't see movement, sound, time, names or feelings. Turn those into something visible or leave them out.
-- At most three things about the picture.`;
-  // Shown to it as earlier answers, because it follows examples better than rules
-  const IMPROVED = [
-    ["yo find me the one where he's got a watch on", 'a man wearing a watch'],
-    ['I want the best shot of the dog, like actually looking at the camera and not blurry', 'a dog looking at the camera, in sharp focus'],
-    ["best frame of Sam (the guy in the red hat), not mid blink and his hand isn't in the way", 'the man in the red hat with his eyes open and his face not covered by his hand'],
-    ['is there a boat in this?', 'a boat'],
-    ['the frame where the singer is the most visible', 'a singer with their eyes open and their face not blocked by the microphone'],
-    ['a shot where Dave (the man) is most in frame, nothing blocking him', 'the man with his eyes open and his face not blocked by anything'],
-    ['a nice one of my daughter blowing out the candles', 'a girl blowing out candles with her face not blocked by anything'],
-  ];
   const improve = async () => {
     const words = searchInput.value.trim();
     if (!words) { searchInput.focus(); return; }
@@ -711,8 +737,8 @@
     };
     try {
       let better = await ask();
-      if (/\b(best|most|good|nice|perfect|clearest|in frame)\b/i.test(better)) { // it sometimes copies the vague words
-        messages.push({ role: 'assistant', content: JSON.stringify({ search: better }) }, { role: 'user', content: 'Too vague for the small model. Say it as things you can see: eyes open, face not blocked by something.' });
+      if (VAGUE.test(better)) {
+        messages.push({ role: 'assistant', content: JSON.stringify({ search: better }) }, { role: 'user', content: TOO_VAGUE });
         better = await ask();
       }
       if (!better) throw new Error('The model came back empty. Try again');
@@ -772,7 +798,7 @@
     const ask = async (images, question) => (await askOllama('/v1/systemone', { model: SEARCH_MODEL, state: 'a frame from a video', images, questions: { it: question } })).answers.it;
     // Once EmbeddingGemma has seen every frame, it says where to look first. That only changes the order, because it misses too much to decide
     if (mine.all.every(time => gemmas.has(time))) {
-      askOllama('/api/embed', { model: OLLAMA_MODEL, input: [`task: search result | query: ${mine.wanted}`] }).then(({ embeddings: [wanted] }) => {
+      askOllama('/api/embed', { model: OLLAMA_MODEL, input: [lookFor(mine.wanted)] }).then(({ embeddings: [wanted] }) => {
         const near = new Map(mine.todo.map(time => [time, likeness(wanted, gemmas.get(time))]));
         mine.todo = [...near.keys()].sort((a, b) => near.get(b) - near.get(a));
       }).catch(() => {}); // it's only faster with it
@@ -787,7 +813,7 @@
           const { noul: match } = await ask(images, { type: 'noul', instructions: visible(mine.wanted) });
           const { probabilities } = match < 0.5 ? { probabilities: {} } : await ask(images, {
             type: 'score', instructions: clear(mine.wanted),
-            criteria: ['not visible', 'tiny, blurry or mostly hidden', 'recognizable but small or soft', 'large, sharp and unobstructed'],
+            criteria: CLEARNESS,
           });
           mine.scores.set(time, { match, clearness: Object.entries(probabilities).reduce((sum, [level, chance]) => sum + level * chance, 0) });
         }));

@@ -34,7 +34,7 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 - Right-click a frame to see every second around it, up to the frames on either side. Right-click again or press **Esc** to go back.
 - On videos with chapters, green marks show where each one starts. Click a chapter's name to go there. Press **C** to see only the chapter you're in, then **←** and **→** for the others.
 - Colored bars show where a video cuts to something else, such as clips in a reaction video. The same color means a similar picture, grey is for one-offs, and what's on screen most has no bar. Press **S** to see only the scene you're in, then **←** and **→** for the others. It's sometimes wrong, and it misses very short cuts.
-- Type what you're looking for in the search box, such as "a red car" or "find the one where she has a watch", and press **Enter**. Matches show up as they're found, the surest and clearest first. Press **/** to get to the box and **Esc** to leave the results. [It needs Ollama](#finding-frames).
+- Type what you're looking for in the search box, such as "a red car" or "show me the one with the lighthouse", and press **Enter**. Matches show up as they're found, the surest and clearest first. Press **/** to get to the box and **Esc** to leave the results. [It needs Ollama](#finding-frames).
 - Point at a frame and press **M**, or click the button in its corner, to find more like it. This needs Ollama too.
 - Press **R** to go back to the whole video at the automatic spacing.
 - Drag the corner of the video to resize it, or click it to pause.
@@ -57,11 +57,13 @@ The last two replace the color version when they're done. That takes from a few 
 | You type | Good to know |
 |---|---|
 | `a red car` | Name what you'd see. It becomes "Is a red car visible in this picture?" |
-| `find the one where she has a watch` | Works about as well |
+| `show me the one with the lighthouse` | Works about as well |
 | `is there a red car?` | Better not to ask a question, because the script already does |
-| `a woman with her eyes open and her mouth not blocked by the mic` | For the best of many similar frames, say what makes one good. Just `a woman` is an equal yes for all of them |
+| `a drummer with his eyes open and his face not covered` | For the best of many similar frames, say what makes one good. Just `a drummer` is an equal yes for all of them |
 
-**Improve** does that last part for you. Type it your own way, such as "the best one of the woman, nothing in the way", and it rewrites your words into ones that work. You can change them before you press **Enter**, or press **Ctrl+Z** to get your own back. It uses a chat model in Ollama, which you choose in the settings. The usual one is `ollama pull gemma4:12b-it-q4_K_M` (about 8 GB).
+**Improve** does that last part for you. Type it your own way, such as "a good one of the drummer", and it rewrites your words into ones that work. You can change them before you press **Enter**, or press **Ctrl+Z** to get your own back. It uses a chat model in Ollama, which you choose in the settings. The usual one is `ollama pull gemma4:12b-it-q4_K_M` (about 8 GB).
+
+The clock button next to the search box lists your last 15 searches. Click one to run it again, or star it to keep it for good. They stay in your userscript manager, where YouTube can't see them.
 
 **Best moment** shows up after a search. The frames searched are seconds apart, so the best one is usually between them. This reads the frames around the top three from the video, which pauses meanwhile, and searches those the same way. Press it again to look closer still, or **Esc** to go back.
 
@@ -101,7 +103,7 @@ These depend on how YouTube and IMDb build their pages, so a redesign can break 
 
 ## Changing a script
 
-The `.user.js` files at the top level are generated, so edit `src/` or `shared/` instead. Raise the `@version` of every script you changed, run `node build.mjs`, and commit the result. [Why it's built this way](docs/adr/2026-12-27-build-shared-code-into-each-script.md).
+The `.user.js` files at the top level are generated, so edit `src/` or `shared/` instead. Everything the frame grid asks a model is in `src/youtube-frame-grid/prompts.js`. Raise the `@version` of every script you changed, run `node build.mjs`, and commit the result. [Why it's built this way](docs/adr/2026-12-27-build-shared-code-into-each-script.md).
 
 ## License
 
