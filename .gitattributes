@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# Built by build.mjs, so GitHub folds them in changes
+/*.user.js linguist-generated

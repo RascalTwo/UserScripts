@@ -103,7 +103,11 @@ These depend on how YouTube and IMDb build their pages, so a redesign can break 
 
 ## Changing a script
 
-The `.user.js` files at the top level are generated, so edit `src/` or `shared/` instead. Everything the frame grid asks a model is in `src/youtube-frame-grid/prompts.js`. Raise the `@version` of every script you changed, run `node build.mjs`, and commit the result. [Why it's built this way](docs/adr/2026-12-27-build-shared-code-into-each-script.md).
+The `.user.js` files at the top level are built for installing, because a userscript has to be a single file. So edit `src/` or `shared/` instead.
+
+The frame grid is in parts, in `src/youtube-frame-grid/`, and `src/youtube-frame-grid.user.js` lists them in order. The build pastes them into one function, so they see each other's variables without importing anything. Everything it asks a model is in `prompts.js`.
+
+When you're done, raise the `@version` of every script that behaves differently, run `node build.mjs`, and commit the result. [Why it's built this way](docs/adr/2026-12-27-build-shared-code-into-each-script.md).
 
 ## License
 

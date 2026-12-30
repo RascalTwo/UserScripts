@@ -21,6 +21,8 @@
 // @connect      *
 // ==/UserScript==
 
+// Built from src/youtube-frame-grid.user.js. Change it there, because this copy gets replaced
+
 (() => {
   if (window.youtubeFrameGrid) return;
   window.youtubeFrameGrid = true;

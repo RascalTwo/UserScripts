@@ -15,6 +15,8 @@
 // @grant        none
 // ==/UserScript==
 
+// Built from src/youtube-copy-frame.user.js. Change it there, because this copy gets replaced
+
 (() => {
   const onShorts = () => location.pathname.startsWith('/shorts/');
   // Both players can exist at once, with the unused one hidden

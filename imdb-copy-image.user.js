@@ -15,6 +15,8 @@
 // @grant        none
 // ==/UserScript==
 
+// Built from src/imdb-copy-image.user.js. Change it there, because this copy gets replaced
+
 (() => {
   // Browsers only accept PNG on the clipboard, and IMDb serves JPEG
   const toPng = async url => {

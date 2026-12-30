@@ -15,6 +15,8 @@
 // @grant        none
 // ==/UserScript==
 
+// Built from src/youtube-keys.user.js. Change it there, because this copy gets replaced
+
 (() => {
   if (window.youtubeKeys) return;
   window.youtubeKeys = true;
