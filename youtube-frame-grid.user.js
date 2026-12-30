@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.11.0
+// @version      1.12.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -104,6 +104,7 @@
   let meanings = new Map();
   let gemmas = new Map(); // the ones from EmbeddingGemma, which searching uses too, whatever finds the scenes
   let hasMeanings = false; // once every preview frame has one. Until then, scenes go by tinies
+  let wantsBetter = false; // whether a model was asked for on this video. Opening the grid never starts one by itself
   let meaningRun = 0; // changing it stops the model in progress
   const MAX_KEPT = 5000;
   const PRESETS = [0.5, 1, 2, 5, 10, 30, 60, 300];
@@ -148,11 +149,12 @@
   const searchInput = el('input', { type: 'search', placeholder: 'Find a frame, like \u201cred car\u201d', ariaLabel: 'Find a frame', title: 'Describe what to look for and press Enter. / goes here. Needs D1 in Ollama' });
   const searchForm = el('form', { className: 'search', role: 'search' }, searchInput);
   const searchText = el('span', { role: 'status' });
+  const betterButton = el('button', { className: 'better' }, icon('M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'), 'Better scenes');
   const ollamaInput = el('input', { type: 'url', ariaLabel: 'Address of Ollama' });
   const detectorStatus = el('div', { className: 'detector-status' });
   const detectorInputs = Object.entries(DETECTORS).map(([value, { name }]) => el('input', { type: 'radio', name: 'yt-frame-grid-scenes', value, ariaLabel: name }));
   const panel = el('div', { id: 'yt-frame-grid-settings', popover: 'auto', role: 'group', ariaLabel: 'How to find scenes' },
-    el('b', { textContent: 'How to find scenes' }),
+    el('b', { textContent: 'How to find scenes' }), el('p', {}, 'Opening the grid always goes by colors. The other two only run when you press ', el('b', { textContent: 'Better scenes' })),
     ...detectorInputs.map(input => el('label', {}, input, el('span', {}, DETECTORS[input.value].name, el('small', { textContent: DETECTORS[input.value].about })))),
     detectorStatus,
     el('b', { textContent: 'Address of Ollama' }), el('small', { textContent: 'For finding frames, and for EmbeddingGemma 2' }), ollamaInput);
@@ -165,7 +167,7 @@
   const how = el('div', { className: 'how', hidden: true }); // what the models were asked
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    searchForm, el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, settingsButton, closeButton);
+    searchForm, el('div', { className: 'gap' }), chapterButton, sceneButton, betterButton, wholeButton, fitButton, settingsButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
@@ -205,6 +207,7 @@
     #yt-frame-grid .pair, #yt-frame-grid .presets { display: flex; gap: 4px; }
     #yt-frame-grid .pair { gap: 0; border-radius: 8px; background: #272727; }
     #yt-frame-grid .bar button[aria-pressed=true] { background: #3ea6ff; color: #0f0f0f; }
+    #yt-frame-grid .better:not([hidden]) { display: flex; align-items: center; gap: 6px; color: #8ecbff; }
     #yt-frame-grid .gap { flex: 1; }
     #yt-frame-grid .search { flex: 4 1 150px; max-width: 360px; margin-left: 8px; }
     #yt-frame-grid input[type=search] { box-sizing: border-box; width: 100%; padding: 6px 10px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; color-scheme: dark; }
@@ -222,6 +225,7 @@
     #yt-frame-grid .ribbon { position: absolute; left: 0; right: 0; bottom: calc(100% + 1px); height: 5px; pointer-events: none; }
     #yt-frame-grid .ribbon div { position: absolute; top: 0; bottom: 0; min-width: 2px; }
     #yt-frame-grid-settings { position: fixed; inset: 56px 16px auto auto; box-sizing: border-box; width: 380px; margin: 0; padding: 16px; border: 1px solid #555; border-radius: 12px; background: #212121; color: #f1f1f1; box-shadow: 0 4px 24px #000; }
+    #yt-frame-grid-settings p { margin: 4px 0 0; }
     #yt-frame-grid-settings label { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
     #yt-frame-grid-settings input[type=radio] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #3ea6ff; }
     #yt-frame-grid-settings small { display: block; margin-top: 2px; color: #bbb; font-size: 13px; }
@@ -558,7 +562,9 @@
     const run = ++meaningRun;
     const { name, batch } = DETECTORS[settings.scenes];
     showProgress('', 1);
-    if (settings.scenes === 'colors') return;
+    betterButton.hidden = wantsBetter || settings.scenes === 'colors';
+    betterButton.title = `Find scenes in this video with ${name}`;
+    if (!wantsBetter || settings.scenes === 'colors') return;
     const stopped = () => run !== meaningRun || !dialog.open; // opening the grid again carries on
     const seen = meanings;
     const todo = [...tinies.keys()].filter(time => !seen.has(time) && (previews.has(time) || frames.has(time)));
@@ -576,12 +582,13 @@
       if (stopped()) return;
       console.error('Could not find scenes with', name, error);
       showProgress(`${error.message}. Using colors and layout for now`, 1);
+      wantsBetter = betterButton.hidden = false; // to try again
       return;
     }
     if (!seen.size) return;
     hasMeanings = true;
     findScenes();
-    showProgress(`Scenes found with ${name}`, 1);
+    showProgress(`Scenes found in this video with ${name}`, 1);
   };
 
   const leaveSearch = () => {
@@ -1198,6 +1205,7 @@
     Object.assign(settings, change);
     save();
     showDetector();
+    wantsBetter = false;
     forgetMeanings();
     findScenes();
     understand();
@@ -1209,6 +1217,7 @@
   searchInput.oninput = () => { if (!searchInput.value && found) { leaveSearch(); sync(); } };
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   chapterButton.onclick = () => showChapter(partAt(chapters, position()));
+  betterButton.onclick = () => { wantsBetter = true; understand(); };
   sceneButton.onclick = () => showScene(partAt(scenes, position()));
   wholeButton.onclick = showWhole;
   closeButton.onclick = () => dialog.close();
@@ -1264,6 +1273,7 @@
       tinies = new Map();
       previews = new Map();
       gemmas = new Map();
+      wantsBetter = false;
       forgetMeanings();
       scenes = [];
       found = null;

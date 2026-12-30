@@ -42,15 +42,15 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 
 Spacings marked ⚡ show instantly, because they use the preview images YouTube already has. Anything closer together has to be read from the video itself, about 10 frames a second at best. The video pauses while that happens. Until a frame is read, a striped grey stand-in takes its place.
 
-The settings button, next to the X, chooses how scenes are found:
+Opening the grid finds scenes by color, which costs next to nothing. A model does it better, but only runs when you press **Better scenes**, and only for that video. The settings button, next to the X, chooses which one:
 
 | Choice | How it compares frames | What it needs |
 |---|---|---|
-| Colors and layout | By their colors, instantly | Nothing |
+| Colors and layout | By their colors, instantly. There's no **Better scenes** button | Nothing |
 | DINOv2 | By what's in them | A download of about 40 MB, once. It runs in your browser |
 | EmbeddingGemma 2 | By what's in them | [Ollama](https://ollama.com) on your computer, and `ollama pull embeddinggemma-2:440m-q8_0-text-vision` |
 
-The last two show the color version first and replace it when they're done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far they are. If one of them fails, the grid keeps using colors and tells you why.
+The last two replace the color version when they're done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far they are. Closing the grid pauses them. If one of them fails, the grid keeps using colors and tells you why.
 
 ### Finding frames
 
