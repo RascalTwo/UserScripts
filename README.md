@@ -59,6 +59,11 @@ The last two replace the color version when they're done. That takes from a few 
 | `a red car` | Name what you'd see. It becomes "Is a red car visible in this picture?" |
 | `find the one where she has a watch` | Works about as well |
 | `is there a red car?` | Better not to ask a question, because the script already does |
+| `a woman with her eyes open and her mouth not blocked by the mic` | For the best of many similar frames, say what makes one good. Just `a woman` is an equal yes for all of them |
+
+**Improve** does that last part for you. Type it your own way, such as "the best one of the woman, nothing in the way", and it rewrites your words into ones that work. You can change them before you press **Enter**, or press **Ctrl+Z** to get your own back. It uses a chat model in Ollama, which you choose in the settings. The usual one is `ollama pull gemma4:12b-it-q4_K_M` (about 8 GB).
+
+**Best moment** shows up after a search. The frames searched are seconds apart, so the best one is usually between them. This reads the frames around the top three from the video, which pauses meanwhile, and searches those the same way. Press it again to look closer still, or **Esc** to go back.
 
 Above the results is exactly what D1 was asked, and each frame shows what it answered: "97% sure, 64% clear" means it's 97% sure the answer is yes, and rates the view 64 out of 100. Being sure counts most for the order. If the numbers are low or wrong frames score high, try other words.
 

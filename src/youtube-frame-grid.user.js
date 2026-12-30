@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.12.1
+// @version      1.13.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -35,7 +35,7 @@
     const minutes = event.altKey ? 10 : event.ctrlKey ? 5 : event.shiftKey ? 1 : 0;
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
-      if (event.target === ollamaInput || panel.matches(':popover-open')) return; // typing, or Esc closing the settings
+      if (event.target === ollamaInput || event.target === improverInput || panel.matches(':popover-open')) return; // typing, or Esc closing the settings
       if (event.target === searchInput && event.key !== 'Escape') return;
       if (event.type !== 'keydown') return;
       if (event.key === '/') { event.preventDefault(); searchInput.select(); }
@@ -48,7 +48,14 @@
         if (tile) findAlike(shown.times[shown.tiles.indexOf(tile)]);
       }
       if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
-      if (event.key === 'Escape' && found) { event.preventDefault(); searchInput.value = ''; leaveSearch(); sync(); }
+      if (event.key === 'Escape' && found) {
+        event.preventDefault();
+        const { before } = found;
+        leaveSearch();
+        found = before ?? null; // from the best moment, back to the search it came from
+        if (!found) searchInput.value = '';
+        sync();
+      }
       else if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
       if (event.key.toLowerCase() === 'c') { event.preventDefault(); showChapter(partAt(chapters, position())); }
       if (event.key.toLowerCase() === 's') { event.preventDefault(); showScene(partAt(scenes, position())); }
@@ -104,7 +111,7 @@
   const PRESETS = [0.5, 1, 2, 5, 10, 30, 60, 300];
   // seconds: 'instant' means as close together as YouTube's own preview frames allow. preview: the video's share of the grid's height.
   // scenes: how to tell which frames look alike, one of DETECTORS
-  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, scenes: 'colors', ollama: 'http://127.0.0.1:11434', ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
+  const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, scenes: 'colors', ollama: 'http://127.0.0.1:11434', improver: 'gemma4:12b-it-q4_K_M', ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
 
   const OLLAMA_MODEL = 'embeddinggemma-2:440m-q8_0-text-vision';
   const SEARCH_MODEL = 'd1:2b';
@@ -141,17 +148,21 @@
   const chapterButton = el('button', { textContent: 'Chapter', title: 'Show only this chapter, or press C. Then \u2190 and \u2192 go to the other chapters' });
   const sceneButton = el('button', { textContent: 'Scene', title: 'Show only this scene, or press S. Then \u2190 and \u2192 go to the other scenes' });
   const searchInput = el('input', { type: 'search', placeholder: 'Find a frame, like \u201cred car\u201d', ariaLabel: 'Find a frame', title: 'Describe what to look for and press Enter. / goes here. Needs D1 in Ollama' });
-  const searchForm = el('form', { className: 'search', role: 'search' }, searchInput);
+  const improveButton = el('button', { type: 'button', textContent: 'Improve', title: 'Turn what you typed into words that work better, with a model in Ollama. You can change them before you search' });
+  const searchForm = el('form', { className: 'search', role: 'search' }, searchInput, improveButton);
+  const momentButton = el('button', { className: 'better', hidden: true, title: 'Read the frames around the top 3 from the video, and find the best of those. The video pauses meanwhile' }, icon('M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'), 'Best moment');
   const searchText = el('span', { role: 'status' });
   const betterButton = el('button', { className: 'better' }, icon('M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'), 'Better scenes');
   const ollamaInput = el('input', { type: 'url', ariaLabel: 'Address of Ollama' });
+  const improverInput = el('input', { type: 'text', ariaLabel: 'Model for Improve', spellcheck: false });
   const detectorStatus = el('div', { className: 'detector-status' });
   const detectorInputs = Object.entries(DETECTORS).map(([value, { name }]) => el('input', { type: 'radio', name: 'yt-frame-grid-scenes', value, ariaLabel: name }));
   const panel = el('div', { id: 'yt-frame-grid-settings', popover: 'auto', role: 'group', ariaLabel: 'How to find scenes' },
     el('b', { textContent: 'How to find scenes' }), el('p', {}, 'Opening the grid always goes by colors. The other two only run when you press ', el('b', { textContent: 'Better scenes' })),
     ...detectorInputs.map(input => el('label', {}, input, el('span', {}, DETECTORS[input.value].name, el('small', { textContent: DETECTORS[input.value].about })))),
     detectorStatus,
-    el('b', { textContent: 'Address of Ollama' }), el('small', { textContent: 'For finding frames, and for EmbeddingGemma 2' }), ollamaInput);
+    el('b', { textContent: 'Address of Ollama' }), el('small', { textContent: 'For finding frames, and for EmbeddingGemma 2' }), ollamaInput,
+    el('b', { textContent: 'Model for Improve' }), el('small', { textContent: 'Any chat model you have in Ollama. It rewrites what you search for' }), improverInput);
   const settingsButton = iconButton('M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', 'Settings', { popoverTargetElement: panel });
   const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
@@ -161,7 +172,7 @@
   const how = el('div', { className: 'how', hidden: true }); // what the models were asked
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    searchForm, el('div', { className: 'gap' }), chapterButton, sceneButton, betterButton, wholeButton, fitButton, settingsButton, closeButton);
+    searchForm, momentButton, el('div', { className: 'gap' }), chapterButton, sceneButton, betterButton, wholeButton, fitButton, settingsButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
@@ -203,8 +214,9 @@
     #yt-frame-grid .bar button[aria-pressed=true] { background: #3ea6ff; color: #0f0f0f; }
     #yt-frame-grid .better:not([hidden]) { display: flex; align-items: center; gap: 6px; color: #8ecbff; }
     #yt-frame-grid .gap { flex: 1; }
-    #yt-frame-grid .search { flex: 4 1 150px; max-width: 360px; margin-left: 8px; }
-    #yt-frame-grid input[type=search] { box-sizing: border-box; width: 100%; padding: 6px 10px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; color-scheme: dark; }
+    #yt-frame-grid .search { display: flex; gap: 4px; flex: 4 1 230px; max-width: 480px; margin-left: 8px; }
+    #yt-frame-grid .search button:disabled { opacity: 0.5; cursor: default; }
+    #yt-frame-grid input[type=search] { box-sizing: border-box; flex: 1; min-width: 0; padding: 6px 10px; text-overflow: ellipsis; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; color-scheme: dark; }
     #yt-frame-grid button, #yt-frame-grid input { font: inherit; color: inherit; }
     #yt-frame-grid button { cursor: pointer; }
     #yt-frame-grid .bar button { padding: 7px 9px; border: 0; border-radius: 8px; background: #272727; }
@@ -223,7 +235,8 @@
     #yt-frame-grid-settings label { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
     #yt-frame-grid-settings input[type=radio] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #3ea6ff; }
     #yt-frame-grid-settings small { display: block; margin-top: 2px; color: #bbb; font-size: 13px; }
-    #yt-frame-grid-settings input[type=url] { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid-settings input:is([type=url], [type=text]) { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid-settings input[type=url] { margin-bottom: 12px; }
     #yt-frame-grid-settings .detector-status { margin: 12px 0; color: #bbb; overflow-wrap: anywhere; }
     #yt-frame-grid-settings .detector-status:empty { visibility: hidden; }
     #yt-frame-grid .scene { position: absolute; left: 0; right: 0; bottom: 0; height: min(5px, 15%); }
@@ -625,7 +638,7 @@
     // D1 can miss small things, so in the end the next best ones show too, dimmed
     search.times = ranked.slice(0, Math.min(MAX_FRAMES, todo.length ? possible : Math.max(size, possible))).map(time => time / 100);
     search.possible = possible;
-    const matches = `${possible} possible ${possible === 1 ? 'match' : 'matches'} for \u201c${wanted}\u201d${todo.length ? ' so far' : ''}, surest and clearest first`;
+    const matches = `${search.before ? 'Looked closer around the best 3. ' : ''}${possible} possible ${possible === 1 ? 'match' : 'matches'} for \u201c${wanted}\u201d${todo.length ? ' so far' : ''}, surest and clearest first`;
     search.note = possible ? matches + (search.times.length > possible ? '. Dimmed ones are unlikely' : '')
       : todo.length ? `Looking for \u201c${wanted}\u201d` : `Nothing looks like \u201c${wanted}\u201d. These came closest`;
   };
@@ -660,21 +673,96 @@
     try {
       await boardRead;
       if (stopped()) return;
-      const all = searchable();
-      const scores = new Map();
-      found = {
-        wanted, all, todo: all, scores, size: Math.min(24, all.length),
-        how: `D1 was asked: \u201c${visible(wanted)}\u201d The % is how sure it is of yes. From 50%, it was also asked: \u201c${clear(wanted)}\u201d`,
-        // Rounded down, so 49.9% doesn't look like it should have counted
-        scoreOf: time => {
-          const { match, clearness } = scores.get(time);
-          return [`${Math.floor(match * 100)}% sure`, match >= 0.5 ? `, ${Math.round(clearness / 3 * 100)}% clear` : ''];
-        },
-      };
-      rank(found);
-      drawGrid();
-      keepSearching();
+      startSearch(wanted, searchable());
     } catch (error) { showProblem(error, stopped); }
+  };
+  // What D1 understands, measured on a podcast: "a woman" can't tell her frames apart, but "with her eyes open and her mouth not blocked by the mic" can
+  const IMPROVE = `You turn what someone wants to see in a video into one search phrase. The phrase is put into this question, which a very small model answers about one still picture at a time: "Is ___ visible in this picture?"
+
+- Start with who or what it is, by how it looks. Never a name: "a woman", "the man in the white sweater".
+- If they want the best, the most or the clearest of something, say what makes a picture good as things you can see in it: eyes open, mouth not blocked by the mic, in sharp focus.
+- "Most in frame", "not blocked", "good shot" or "best" of a person is too vague for the small model. Say it as: eyes open, and face or mouth not blocked by whatever could be in the way (the mic in a podcast or interview, otherwise "anything").
+- If they only want to find something, a few words are enough. Add nothing.
+- The small model can't judge best, good, nice, normal or most, and can't see movement, sound, time, names or feelings. Turn those into something visible or leave them out.
+- At most three things about the picture.`;
+  // Shown to it as earlier answers, because it follows examples better than rules
+  const IMPROVED = [
+    ["yo find me the one where he's got a watch on", 'a man wearing a watch'],
+    ['I want the best shot of the dog, like actually looking at the camera and not blurry', 'a dog looking at the camera, in sharp focus'],
+    ["best frame of Sam (the guy in the red hat), not mid blink and his hand isn't in the way", 'the man in the red hat with his eyes open and his face not covered by his hand'],
+    ['is there a boat in this?', 'a boat'],
+    ['the frame where the singer is the most visible', 'a singer with their eyes open and their face not blocked by the microphone'],
+    ['a shot where Dave (the man) is most in frame, nothing blocking him', 'the man with his eyes open and his face not blocked by anything'],
+    ['a nice one of my daughter blowing out the candles', 'a girl blowing out candles with her face not blocked by anything'],
+  ];
+  const improve = async () => {
+    const words = searchInput.value.trim();
+    if (!words) { searchInput.focus(); return; }
+    improveButton.disabled = true;
+    searchText.textContent = 'Improving your words. The first time takes longer';
+    const messages = [{ role: 'system', content: IMPROVE }, ...IMPROVED.flatMap(([rough, good]) => [
+      { role: 'user', content: rough }, { role: 'assistant', content: JSON.stringify({ search: good }) }]), { role: 'user', content: words }];
+    const ask = async () => {
+      const { message } = await askOllama('/api/chat', {
+        model: settings.improver, stream: false, think: false, messages, options: { temperature: 0.2, num_ctx: 4096, num_predict: 120 },
+        format: { type: 'object', properties: { search: { type: 'string' } }, required: ['search'] },
+      });
+      return JSON.parse(message.content).search.trim().replace(/[.?!]+$/, '');
+    };
+    try {
+      let better = await ask();
+      if (/\b(best|most|good|nice|perfect|clearest|in frame)\b/i.test(better)) { // it sometimes copies the vague words
+        messages.push({ role: 'assistant', content: JSON.stringify({ search: better }) }, { role: 'user', content: 'Too vague for the small model. Say it as things you can see: eyes open, face not blocked by something.' });
+        better = await ask();
+      }
+      if (!better) throw new Error('The model came back empty. Try again');
+      if (searchInput.value.trim() !== words || !dialog.open) { searchText.textContent = ''; return; } // typed on meanwhile
+      searchInput.select();
+      if (!document.execCommand('insertText', false, better)) searchInput.value = better; // this way Ctrl+Z brings the old words back
+      searchText.textContent = 'Improved. Press Enter to search, or Ctrl+Z for your own words';
+    } catch (error) {
+      console.error('Could not improve', error);
+      searchText.textContent = error instanceof SyntaxError ? "The model gave an answer that can't be used. Try again" : error.message;
+    } finally {
+      improveButton.disabled = false;
+    }
+  };
+  // more: gap, how far apart its frames are, and before, the search to go back to
+  const startSearch = (wanted, all, more) => {
+    const scores = new Map();
+    found = {
+      ...more, wanted, all, todo: all, scores, size: Math.min(24, all.length),
+      how: `D1 was asked: \u201c${visible(wanted)}\u201d The % is how sure it is of yes. From 50%, it was also asked: \u201c${clear(wanted)}\u201d`,
+      // Rounded down, so 49.9% doesn't look like it should have counted
+      scoreOf: time => {
+        const { match, clearness } = scores.get(time);
+        return [`${Math.floor(match * 100)}% sure`, match >= 0.5 ? `, ${Math.round(clearness / 3 * 100)}% clear` : ''];
+      },
+    };
+    rank(found);
+    drawGrid();
+    keepSearching();
+  };
+  // Previews are seconds apart, so the best frame is usually between them. Reads what's around the best three, and searches those
+  const findMoment = async () => {
+    const before = found;
+    const { gap } = shown;
+    const step = Math.max(1 / getFps(), gap < 5 ? gap / 5 : Math.max(1, gap / 10)); // like a closer look around one frame
+    const middles = [];
+    for (const time of before.times.slice(0, before.possible)) {
+      if (middles.length < 3 && middles.every(each => Math.abs(each - time) > gap * 1.5)) middles.push(time);
+    }
+    const reach = Math.round(gap / step);
+    const around = middles.flatMap(middle => Array.from({ length: 2 * reach + 1 }, (_, i) => middle + (i - reach) * step));
+    const times = [...new Map(around.filter(time => time >= start && time <= Math.min(end, duration - 0.1)).map(time => [keyOf(time), time])).values()];
+    momentButton.hidden = true;
+    const missing = times.filter(time => !frames.has(keyOf(time)) && !previews.has(keyOf(time)));
+    const finished = !missing.length || await capture(missing.map(time => ({ time, tile: el('div') })), before.note, 'Then the best ones show');
+    if (found !== before || !dialog.open) return;
+    const all = times.map(keyOf).filter(time => frames.has(time) || previews.has(time));
+    if (!finished && all.length <= middles.length) { momentButton.hidden = false; return; } // capture says what went wrong
+    leaveSearch();
+    startSearch(before.wanted, all, { gap: step, before });
   };
   // Asks D1 about every frame that's left. Opening the grid again carries on where it stopped
   const keepSearching = async () => {
@@ -750,7 +838,8 @@
   };
 
   // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
-  const capture = async (tiles, note) => {
+  // Whether it got through all of them
+  const capture = async (tiles, note, meanwhile = 'Striped ones are stand-ins until then') => {
     const run = ++captureRun;
     const video = getVideo();
     hold();
@@ -760,8 +849,9 @@
     const stopped = () => run !== captureRun || adShowing();
     let failures = 0; // in a row
     let refused = false;
+    const saving = [];
     for (const [i, { time, tile }] of tiles.entries()) {
-      status.textContent = `Reading ${tiles.length} new frames, ${i} done. Striped ones are stand-ins until then${resume ? ', and the video waits' : ''}. ${note}`;
+      status.textContent = `Reading ${tiles.length} new frames, ${i} done. ${meanwhile}${resume ? ', and the video waits' : ''}. ${note}`;
       const loaded = await goTo(time, stopped);
       if (stopped()) break;
       if (!loaded) { // so it stays marked as a stand-in
@@ -783,19 +873,22 @@
       };
       try {
         seen.set(keyOf(time), shrink(canvas, 0, 0, canvas.width, canvas.height));
-        canvas.toBlob(keep, 'image/jpeg', 0.85);
+        saving.push(new Promise(resolve => canvas.toBlob(blob => { keep(blob); resolve(); }, 'image/jpeg', 0.85)));
       } catch { // YouTube's backup streams can be shown but not copied
         refused = true;
         break;
       }
     }
-    if (run !== captureRun) return;
+    if (run !== captureRun) return false;
+    const finished = !stopped() && !refused && failures < 3;
     status.textContent = stopped() ? 'Stopped because an ad started. Striped frames are stand-ins'
       : refused ? "This video's frames can't be read right now. Striped frames are stand-ins"
       : failures === 3 ? "Stopped because YouTube isn't loading this part. Striped frames are stand-ins" : note;
     putBack();
     findScenes(); // closer frames can show more scenes
     understand();
+    await Promise.all(saving);
+    return finished;
   };
 
   // Which moments to show, and what to tell the user about them
@@ -889,11 +982,12 @@
     const aspect = board ? board.width / board.height : video.videoWidth / video.videoHeight;
     how.hidden = !found; // before measuring what's left for the frames
     how.textContent = found?.how;
-    let { times, gap, note } = found ? { times: found.times, gap: secondsApart(board), note: found.note } : pickTimes(board);
+    let { times, gap, note } = found ? { times: found.times, gap: found.gap ?? secondsApart(board), note: found.note } : pickTimes(board);
     amountText.textContent = found ? (settings.byCount ? 'frames' : 's') : settings.byCount ? `frames, ${+gap.toFixed(2)}s apart` : `s, ${times.length} frame${times.length === 1 ? '' : 's'}`;
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
     layOut(Math.max(times.length, found?.size ?? 0), aspect, clock(found ? duration : times.at(-1), decimals).length); // room for all of a search's frames, so they don't resize as they come in
+    momentButton.hidden = !found?.possible || !found.scores || found.todo.length > 0 || gap <= 1 / getFps();
     const chosen = partAt(part === 'chapter' ? chapters : scenes, start);
     const about = { chapter: () => `Chapter ${chosen + 1} of ${chapters.length}: ${chapters[chosen].title}`, scene: () => `Scene ${chosen + 1} of ${scenes.length}` }[part];
     const tips = [!found && about && `${about()}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', found ? 'Right-click one to look closer, or M for more like it. Esc to go back' : peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer, or press M for more like it'];
@@ -1190,6 +1284,7 @@
   const showDetector = () => {
     for (const input of detectorInputs) input.checked = input.value === settings.scenes;
     ollamaInput.value = settings.ollama;
+    improverInput.value = settings.improver;
   };
   const forgetMeanings = () => {
     meanings = settings.scenes === 'ollama' ? gemmas : new Map();
@@ -1207,8 +1302,11 @@
   showDetector();
   for (const input of detectorInputs) input.onchange = () => setDetector({ scenes: input.value });
   ollamaInput.onchange = () => setDetector({ ollama: ollamaInput.value.trim() || 'http://127.0.0.1:11434' });
+  momentButton.onclick = findMoment;
+  improveButton.onclick = improve;
   searchForm.onsubmit = event => { event.preventDefault(); search(); };
   searchInput.oninput = () => { if (!searchInput.value && found) { leaveSearch(); sync(); } };
+  improverInput.onchange = () => { settings.improver = improverInput.value.trim() || 'gemma4:12b-it-q4_K_M'; improverInput.value = settings.improver; save(); };
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   chapterButton.onclick = () => showChapter(partAt(chapters, position()));
   betterButton.onclick = () => { wantsBetter = true; understand(); };
