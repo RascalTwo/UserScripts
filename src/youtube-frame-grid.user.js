@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube frame grid
 // @namespace    rascaltwo
-// @version      1.8.0
+// @version      1.11.0
 // @description  Press G to see a video or Short as a grid of frames, and click one to go there.
 // @author       RascalTwo
 // @license      MIT
@@ -36,13 +36,20 @@
     if (dialog.open) {
       event.stopImmediatePropagation(); // keep YouTube from acting behind the grid
       if (event.target === ollamaInput || panel.matches(':popover-open')) return; // typing, or Esc closing the settings
+      if (event.target === searchInput && event.key !== 'Escape') return;
       if (event.type !== 'keydown') return;
+      if (event.key === '/') { event.preventDefault(); searchInput.select(); }
       if (isG) {
         event.preventDefault();
         if (minutes) showAround(minutes); else dialog.close();
       }
+      if (event.key.toLowerCase() === 'm') {
+        const tile = grid.querySelector('.tile:hover') ?? grid.querySelector('.tile:focus');
+        if (tile) findAlike(shown.times[shown.tiles.indexOf(tile)]);
+      }
       if (event.key.toLowerCase() === 'r') { event.preventDefault(); showDefault(); }
-      if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
+      if (event.key === 'Escape' && found) { event.preventDefault(); searchInput.value = ''; leaveSearch(); sync(); }
+      else if (event.key === 'Escape' && peek) { event.preventDefault(); leavePeek(); sync(); }
       if (event.key.toLowerCase() === 'c') { event.preventDefault(); showChapter(partAt(chapters, position())); }
       if (event.key.toLowerCase() === 's') { event.preventDefault(); showScene(partAt(scenes, position())); }
       if (part && event.target.tagName !== 'INPUT' && event.target !== resizer) {
@@ -77,6 +84,10 @@
   let scenes = []; // { start, end, color } in seconds, back to back
   let part = null; // 'chapter' or 'scene' while exactly one of them is chosen, for the arrow keys
   let peek = null; // what to go back to after a closer look around one frame
+  // While the grid shows what a search found: { times, possible, note, how, scoreOf, size, all, todo, scores }. times are best first, and the first
+  // `possible` of them are matches. how says what the models were asked, and scoreOf what they made of a frame. all and todo are the frames to search and those still left, by hundredths of a second
+  let found = null;
+  let searchRun = 0; // changing it stops the search in progress
   let drawTimer;
   let shown = { times: [], tiles: [], gap: 0 }; // what the grid is showing
   // Frames already read from this video, by hundredths of a second. JPEGs, because thousands of raw images would fill memory
@@ -85,6 +96,7 @@
   let tinies = new Map();
   // What a model makes of those same frames, for the smarter ways to compare them
   let meanings = new Map();
+  let gemmas = new Map(); // the ones from EmbeddingGemma, which searching uses too, whatever finds the scenes
   let hasMeanings = false; // once every preview frame has one. Until then, scenes go by tinies
   let meaningRun = 0; // changing it stops the model in progress
   const MAX_KEPT = 5000;
@@ -94,6 +106,7 @@
   const settings = { byCount: false, seconds: 'instant', count: 25, fit: true, preview: 0.4, scenes: 'colors', ollama: 'http://127.0.0.1:11434', ...JSON.parse(localStorage.getItem('yt-frame-grid') ?? '{}') };
 
   const OLLAMA_MODEL = 'embeddinggemma-2:440m-q8_0-text-vision';
+  const SEARCH_MODEL = 'd1:2b';
   // apart: how different two frames can be and still count as alike. Tuned on a hand-labeled reaction video
   const DETECTORS = {
     colors: { name: 'Colors and layout', about: 'Instant, nothing to download' },
@@ -126,22 +139,27 @@
   const wholeButton = el('button', { textContent: 'All', title: 'Show the whole video. R does this too, and goes back to Auto' });
   const chapterButton = el('button', { textContent: 'Chapter', title: 'Show only this chapter, or press C. Then \u2190 and \u2192 go to the other chapters' });
   const sceneButton = el('button', { textContent: 'Scene', title: 'Show only this scene, or press S. Then \u2190 and \u2192 go to the other scenes' });
+  const searchInput = el('input', { type: 'search', placeholder: 'Find a frame, like \u201cred car\u201d', ariaLabel: 'Find a frame', title: 'Describe what to look for and press Enter. / goes here. Needs D1 in Ollama' });
+  const searchForm = el('form', { className: 'search', role: 'search' }, searchInput);
+  const searchText = el('span', { role: 'status' });
   const ollamaInput = el('input', { type: 'url', ariaLabel: 'Address of Ollama' });
   const detectorStatus = el('div', { className: 'detector-status' });
   const detectorInputs = Object.entries(DETECTORS).map(([value, { name }]) => el('input', { type: 'radio', name: 'yt-frame-grid-scenes', value, ariaLabel: name }));
   const panel = el('div', { id: 'yt-frame-grid-settings', popover: 'auto', role: 'group', ariaLabel: 'How to find scenes' },
     el('b', { textContent: 'How to find scenes' }),
     ...detectorInputs.map(input => el('label', {}, input, el('span', {}, DETECTORS[input.value].name, el('small', { textContent: DETECTORS[input.value].about })))),
-    ollamaInput, detectorStatus);
+    detectorStatus,
+    el('b', { textContent: 'Address of Ollama' }), el('small', { textContent: 'For finding frames, and for EmbeddingGemma 2' }), ollamaInput);
   const settingsButton = iconButton('M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6', 'Settings', { popoverTargetElement: panel });
   const closeButton = iconButton('M6 6l12 12M18 6L6 18', 'Close (Esc)');
   const status = el('div', { className: 'status', role: 'status' });
   const sceneBar = el('progress', { hidden: true, ariaLabel: 'Finding scenes' });
   const sceneText = el('span');
-  const line = el('div', { className: 'line' }, status, sceneBar, sceneText);
+  const line = el('div', { className: 'line' }, status, searchText, sceneBar, sceneText);
+  const how = el('div', { className: 'how', hidden: true }); // what the models were asked
   const bar = el('div', { className: 'bar' },
     el('div', { className: 'pair' }, secondsButton, countButton), amountInput, amountText, presets,
-    el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, settingsButton, closeButton);
+    searchForm, el('div', { className: 'gap' }), chapterButton, sceneButton, wholeButton, fitButton, settingsButton, closeButton);
   const strip = el('div', { className: 'strip' });
   const before = el('div', { className: 'outside' });
   const after = el('div', { className: 'outside' });
@@ -163,7 +181,7 @@
   const resizer = el('button', { className: 'resizer', ariaLabel: 'Video size, arrow keys change it', title: 'Drag to resize the video' });
   const preview = el('div', { className: 'preview' }, playButton, resizer);
   const zoom = el('div', { className: 'zoom', hidden: true });
-  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, line, grid, zoom, panel);
+  const dialog = el('dialog', { id: 'yt-frame-grid', tabIndex: -1, ariaLabel: 'Frame grid' }, bar, range, line, how, grid, zoom, panel);
   const thumb = 'appearance: none; pointer-events: auto; box-sizing: border-box; width: 12px; height: 48px; border: 0; border-radius: 4px; background: #f1f1f1; cursor: ew-resize;';
   const style = el('style', { textContent: `
     #yt-frame-grid { box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 12px 16px; border: 0; background: #0f0f0f; color: #f1f1f1; font: 14px Roboto, Arial, sans-serif; }
@@ -173,13 +191,17 @@
     #yt-frame-grid .bar span, #yt-frame-grid .line { color: #bbb; }
     #yt-frame-grid .line { display: flex; flex: none; align-items: center; gap: 8px; height: 18px; white-space: nowrap; }
     #yt-frame-grid .status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    #yt-frame-grid .found { color: #fff; }
+    #yt-frame-grid .how { flex: none; color: #bbb; line-height: 18px; }
     #yt-frame-grid progress { width: 160px; height: 12px; accent-color: #3ea6ff; }
-    #yt-frame-grid progress:not([hidden]) + span { color: #fff; }
+    #yt-frame-grid :is(progress:not([hidden]) + span, .status + span) { color: #fff; }
     #yt-frame-grid svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     #yt-frame-grid .pair, #yt-frame-grid .presets { display: flex; gap: 4px; }
     #yt-frame-grid .pair { gap: 0; border-radius: 8px; background: #272727; }
     #yt-frame-grid .bar button[aria-pressed=true] { background: #3ea6ff; color: #0f0f0f; }
     #yt-frame-grid .gap { flex: 1; }
+    #yt-frame-grid .search { flex: 4 1 150px; max-width: 360px; margin-left: 8px; }
+    #yt-frame-grid input[type=search] { box-sizing: border-box; width: 100%; padding: 6px 10px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; color-scheme: dark; }
     #yt-frame-grid button, #yt-frame-grid input { font: inherit; color: inherit; }
     #yt-frame-grid button { cursor: pointer; }
     #yt-frame-grid .bar button { padding: 7px 9px; border: 0; border-radius: 8px; background: #272727; }
@@ -197,9 +219,9 @@
     #yt-frame-grid-settings label { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; cursor: pointer; }
     #yt-frame-grid-settings input[type=radio] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #3ea6ff; }
     #yt-frame-grid-settings small { display: block; margin-top: 2px; color: #bbb; font-size: 13px; }
-    #yt-frame-grid-settings input[type=url] { box-sizing: border-box; width: calc(100% - 28px); margin: 8px 0 0 28px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
-    #yt-frame-grid-settings .detector-status { margin-top: 12px; color: #bbb; overflow-wrap: anywhere; }
-    #yt-frame-grid-settings .detector-status:empty { display: none; }
+    #yt-frame-grid-settings input[type=url] { box-sizing: border-box; width: 100%; margin-top: 8px; padding: 6px 8px; border: 1px solid #555; border-radius: 8px; background: #1a1a1a; }
+    #yt-frame-grid-settings .detector-status { margin: 12px 0; color: #bbb; overflow-wrap: anywhere; }
+    #yt-frame-grid-settings .detector-status:empty { visibility: hidden; }
     #yt-frame-grid .scene { position: absolute; left: 0; right: 0; bottom: 0; height: min(5px, 15%); }
     #yt-frame-grid .tip { position: absolute; z-index: 1; top: calc(100% + 12px); max-width: 400px; padding: 3px 8px; border-radius: 4px; background: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
     #yt-frame-grid .range:has(.tip:not([hidden])) + .line .status { visibility: hidden; }
@@ -227,8 +249,16 @@
     #yt-frame-grid .waiting time { z-index: 1; }
     #yt-frame-grid .waiting img { opacity: 0.35; filter: grayscale(1); }
     #yt-frame-grid .waiting::after { border: 1px dashed #fffa; background: repeating-linear-gradient(135deg, #fff3 0 3px, #0000 3px 10px); }
+    #yt-frame-grid .score { position: absolute; z-index: 1; left: 3px; top: 3px; padding: 0 0.3em; border-radius: 3px; background: #000b; color: #fff; font-size: var(--label); line-height: 1.2; white-space: nowrap; }
+    #yt-frame-grid .small .tile .more { display: none; }
+    #yt-frame-grid .zoom .score { left: 6px; top: 6px; padding: 2px 6px; background: #000d; font-size: 15px; }
+    #yt-frame-grid .alike { position: absolute; z-index: 1; right: 3px; top: 3px; padding: 3px; border-radius: 4px; background: #000c; color: #fff; }
+    #yt-frame-grid .alike:hover { background: #3ea6ff; color: #0f0f0f; }
+    #yt-frame-grid .alike svg { width: 16px; height: 16px; }
+    #yt-frame-grid :is(.tile:not(:hover, :focus-visible), .tiny .tile) .alike { display: none; }
+    #yt-frame-grid .unlikely img { opacity: 0.35; }
     #yt-frame-grid .tiny .tile { border-radius: 1px; }
-    #yt-frame-grid .unlabelled .tile :is(time, .name) { display: none; }
+    #yt-frame-grid .unlabelled .tile :is(time, .name, .score) { display: none; }
     #yt-frame-grid .tiny .tile::after { border-width: 0; border-radius: 1px; }
     #yt-frame-grid .preview { position: relative; }
     #yt-frame-grid .screen { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: #000; }
@@ -241,7 +271,7 @@
     #yt-frame-grid .zoom time { position: absolute; right: 6px; bottom: 6px; padding: 2px 6px; border-radius: 4px; background: #000d; font-size: 15px; }
     #yt-frame-grid .tile.now::after { border: 3px solid #f5c518; }
     #yt-frame-grid .tile:is(:hover, :focus-visible)::after { border: 3px solid #3ea6ff; }
-    #yt-frame-grid :is(button, input[type=number]):focus-visible { outline: 2px solid #3ea6ff; }
+    #yt-frame-grid :is(button, input[type=number], input[type=search]):focus-visible { outline: 2px solid #3ea6ff; }
   ` });
 
   const clock = (seconds, decimals = 0) => {
@@ -355,10 +385,12 @@
   };
   const ALIKE = 28 * 16 * 9 * 3; // 28 of 255 apart on average. Tuned by eye on talking videos with cutaways
   const COLORS = ['#ff8a3d', '#b388ff', '#ff5fa2', '#2dd4d4', '#e05252', '#c9a66b'];
+  // 1 when two descriptions are the same, less the more they differ
+  const likeness = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
   const findScenes = () => {
     const prints = hasMeanings ? meanings : tinies;
     const { apart } = DETECTORS[settings.scenes];
-    const alike = hasMeanings ? (a, b) => 1 - a.reduce((sum, value, i) => sum + value * b[i], 0) <= apart : (a, b) => difference(a, b, ALIKE) <= ALIKE;
+    const alike = hasMeanings ? (a, b) => likeness(a, b) >= 1 - apart : (a, b) => difference(a, b, ALIKE) <= ALIKE;
     const times = [...prints.keys()].sort((a, b) => a - b);
     const looks = [];
     const lookOf = times.map((time, i) => {
@@ -423,6 +455,7 @@
     understand();
   };
 
+  let boardRead; // settles once they're all there
   let previews = new Map(); // where to find each preview frame, by hundredths of a second: [sheet, x, y, width, height]
   const pictureAt = async time => {
     let place = previews.get(time);
@@ -440,21 +473,23 @@
     return context;
   };
 
+  const toJpeg = picture => draw(picture, picture[3], picture[4]).canvas.toDataURL('image/jpeg', 0.92).split(',')[1];
+  // Through the userscript manager, because Ollama refuses web pages and browsers ask before a page may reach your computer
+  const askOllama = async (path, body) => {
+    const address = settings.ollama.replace(/\/+$/, '');
+    const { status, responseText } = await new Promise((resolve, reject) => GM_xmlhttpRequest({
+      method: 'POST', url: address + path, headers: { 'Content-Type': 'application/json' }, timeout: 120000,
+      data: JSON.stringify(body),
+      onload: resolve, onerror: () => reject(new Error(`Can't reach Ollama at ${address}`)), ontimeout: () => reject(new Error('Ollama took too long')),
+    }));
+    if (status === 404) throw new Error(`Ollama doesn't have the model yet. Run: ollama pull ${body.model}`);
+    if (status !== 200) throw new Error(`Ollama answered ${status}: ${responseText.slice(0, 200)}`);
+    return JSON.parse(responseText);
+  };
+
   // Each turns pictures into lists of numbers that are close together when the pictures show similar things
   const describe = {
-    ollama: async pictures => {
-      const input = pictures.map(picture => ({ image: draw(picture, picture[3], picture[4]).canvas.toDataURL('image/jpeg', 0.92).split(',')[1] }));
-      const address = settings.ollama.replace(/\/+$/, '');
-      // Through the userscript manager, because Ollama refuses web pages and browsers ask before a page may reach your computer
-      const { status, responseText } = await new Promise((resolve, reject) => GM_xmlhttpRequest({
-        method: 'POST', url: `${address}/api/embed`, headers: { 'Content-Type': 'application/json' }, timeout: 120000,
-        data: JSON.stringify({ model: OLLAMA_MODEL, input }),
-        onload: resolve, onerror: () => reject(new Error(`Can't reach Ollama at ${address}`)), ontimeout: () => reject(new Error('Ollama took too long')),
-      }));
-      if (status === 404) throw new Error(`Ollama doesn't have the model yet. Run: ollama pull ${OLLAMA_MODEL}`);
-      if (status !== 200) throw new Error(`Ollama answered ${status}: ${responseText.slice(0, 200)}`);
-      return JSON.parse(responseText).embeddings;
-    },
+    ollama: async pictures => (await askOllama('/api/embed', { model: OLLAMA_MODEL, input: pictures.map(picture => ({ image: toJpeg(picture) })) })).embeddings,
     dinov2: async ([picture]) => {
       const { ort, session } = await loadDino();
       // The whole frame at a small size did better than the usual cropped square, and is faster
@@ -541,6 +576,170 @@
     hasMeanings = true;
     findScenes();
     showProgress(`Scenes found with ${name}`, 1);
+  };
+
+  const leaveSearch = () => {
+    searchRun++;
+    searchText.textContent = '';
+    found = null;
+  };
+  // The frames of the chosen part that are already here, so the video never has to pause
+  const searchable = () => {
+    const times = [...previews.keys(), ...frames.keys()].filter(time => time >= start * 100 && time <= end * 100);
+    if (!times.length) throw new Error('No frames to search here yet');
+    return times;
+  };
+  const showProblem = (error, stopped) => {
+    if (stopped()) return;
+    console.error('Could not search', error);
+    searchText.textContent = error.message;
+  };
+  // Has EmbeddingGemma describe the frames it hasn't seen yet
+  const describeAll = async (times, stopped, tell) => {
+    const seen = gemmas;
+    const todo = times.filter(time => !seen.has(time));
+    const { batch } = DETECTORS.ollama;
+    for (let i = 0; i < todo.length && !stopped(); i += batch) {
+      tell?.(i, todo.length);
+      const some = todo.slice(i, i + batch);
+      const vectors = await describe.ollama(await Promise.all(some.map(pictureAt)));
+      some.forEach((time, j) => seen.set(time, vectors[j]));
+    }
+  };
+
+  // Being unsure counts for much more than being unclear, or clear pictures of something else come first
+  const worth = ({ match, clearness }) => (match >= 0.5 ? 1 + match ** 4 * clearness : match);
+  const visible = wanted => `Is ${wanted} visible in this picture?`;
+  const clear = wanted => `How clear and close is the view of ${wanted}?`;
+  const rank = search => {
+    const { scores, todo, wanted, size } = search;
+    const ranked = [...scores.keys()].sort((a, b) => worth(scores.get(b)) - worth(scores.get(a)));
+    const possible = ranked.filter(time => scores.get(time).match >= 0.5).length;
+    // D1 can miss small things, so in the end the next best ones show too, dimmed
+    search.times = ranked.slice(0, Math.min(MAX_FRAMES, todo.length ? possible : Math.max(size, possible))).map(time => time / 100);
+    search.possible = possible;
+    const matches = `${possible} possible ${possible === 1 ? 'match' : 'matches'} for \u201c${wanted}\u201d${todo.length ? ' so far' : ''}, surest and clearest first`;
+    search.note = possible ? matches + (search.times.length > possible ? '. Dimmed ones are unlikely' : '')
+      : todo.length ? `Looking for \u201c${wanted}\u201d` : `Nothing looks like \u201c${wanted}\u201d. These came closest`;
+  };
+  // Shows matches as they come in, but not while someone is about to click one
+  let touched = 0;
+  let refreshTimer;
+  const refresh = () => {
+    refreshTimer ??= setTimeout(() => {
+      refreshTimer = undefined;
+      if (!found?.scores || !dialog.open) return;
+      if (Date.now() - touched < 700) { refresh(); return; }
+      const before = found.note + found.times;
+      rank(found);
+      if (found.note + found.times === before) return;
+      const focused = shown.times[shown.tiles.indexOf(document.activeElement)];
+      const { scrollTop } = grid;
+      drawGrid();
+      grid.scrollTop = scrollTop;
+      shown.tiles[shown.times.indexOf(focused)]?.focus();
+    }, 250);
+  };
+  for (const type of ['pointermove', 'pointerdown', 'wheel']) grid.addEventListener(type, () => { touched = Date.now(); }, { passive: true });
+
+  const search = async () => {
+    // Asking for "the clearest frame of a watch" finds fewer watches than "a watch", and clearest comes first anyway
+    const wanted = searchInput.value.trim().replace(/^.*\b(clearest|best|sharpest) (frame|picture|image|shot|view)s? (of|with) /i, '');
+    if (!wanted) return;
+    leaveSearch();
+    const run = searchRun;
+    const stopped = () => run !== searchRun;
+    searchText.textContent = 'Searching';
+    try {
+      await boardRead;
+      if (stopped()) return;
+      const all = searchable();
+      const scores = new Map();
+      found = {
+        wanted, all, todo: all, scores, size: Math.min(24, all.length),
+        how: `D1 was asked: \u201c${visible(wanted)}\u201d The % is how sure it is of yes. From 50%, it was also asked: \u201c${clear(wanted)}\u201d`,
+        // Rounded down, so 49.9% doesn't look like it should have counted
+        scoreOf: time => {
+          const { match, clearness } = scores.get(time);
+          return [`${Math.floor(match * 100)}% sure`, match >= 0.5 ? `, ${Math.round(clearness / 3 * 100)}% clear` : ''];
+        },
+      };
+      rank(found);
+      drawGrid();
+      keepSearching();
+    } catch (error) { showProblem(error, stopped); }
+  };
+  // Asks D1 about every frame that's left. Opening the grid again carries on where it stopped
+  const keepSearching = async () => {
+    const mine = found; // stays this search's, even while a closer look has taken over the grid
+    const run = ++searchRun;
+    const stopped = () => run !== searchRun;
+    const ask = async (images, question) => (await askOllama('/v1/systemone', { model: SEARCH_MODEL, state: 'a frame from a video', images, questions: { it: question } })).answers.it;
+    // Once EmbeddingGemma has seen every frame, it says where to look first. That only changes the order, because it misses too much to decide
+    if (mine.all.every(time => gemmas.has(time))) {
+      askOllama('/api/embed', { model: OLLAMA_MODEL, input: [`task: search result | query: ${mine.wanted}`] }).then(({ embeddings: [wanted] }) => {
+        const near = new Map(mine.todo.map(time => [time, likeness(wanted, gemmas.get(time))]));
+        mine.todo = [...near.keys()].sort((a, b) => near.get(b) - near.get(a));
+      }).catch(() => {}); // it's only faster with it
+    }
+    try {
+      while (mine.todo.length) {
+        searchText.textContent = `Searching: ${mine.all.length - mine.todo.length} of ${mine.all.length} frames`;
+        // A few at a time, so the next one is ready when D1 is
+        const some = mine.todo.slice(0, 4);
+        await Promise.all(some.map(async time => {
+          const images = [toJpeg(await pictureAt(time))];
+          const { noul: match } = await ask(images, { type: 'noul', instructions: visible(mine.wanted) });
+          const { probabilities } = match < 0.5 ? { probabilities: {} } : await ask(images, {
+            type: 'score', instructions: clear(mine.wanted),
+            criteria: ['not visible', 'tiny, blurry or mostly hidden', 'recognizable but small or soft', 'large, sharp and unobstructed'],
+          });
+          mine.scores.set(time, { match, clearness: Object.entries(probabilities).reduce((sum, [level, chance]) => sum + level * chance, 0) });
+        }));
+        mine.todo = mine.todo.filter(time => !mine.scores.has(time));
+        if (stopped()) return;
+        refresh();
+      }
+    } catch (error) {
+      showProblem(error, stopped);
+      if (stopped() || mine.scores.size || found !== mine) return;
+      found = null; // nothing to show, so back to every frame
+      drawGrid();
+      return;
+    }
+    searchText.textContent = '';
+    describeAll(mine.all, stopped).catch(() => {}); // for the next search, now that D1 is done
+  };
+
+  // Shows the frames that look most like the one at a time
+  const findAlike = async time => {
+    leavePeek(); // to search all of what was chosen, not just around one frame
+    const run = ++searchRun;
+    const stopped = () => run !== searchRun;
+    searchText.textContent = 'Comparing frames';
+    try {
+      await boardRead;
+      if (stopped()) return;
+      const all = searchable();
+      const from = all.reduce((a, b) => (Math.abs(b - time * 100) < Math.abs(a - time * 100) ? b : a));
+      await describeAll(all, stopped, (done, total) => { searchText.textContent = `Comparing frames: ${done} of ${total}`; });
+      if (stopped()) return;
+      const near = new Map(all.map(each => [each, likeness(gemmas.get(from), gemmas.get(each))]));
+      const ranked = [...near.keys()].sort((a, b) => near.get(b) - near.get(a));
+      const enough = 1 - DETECTORS.ollama.apart;
+      const possible = ranked.filter(each => near.get(each) >= enough).length;
+      const typical = near.get(ranked[Math.floor(ranked.length / 2)]);
+      const size = Math.min(24, all.length);
+      leaveSearch();
+      searchInput.value = '';
+      found = {
+        times: ranked.slice(0, Math.min(MAX_FRAMES, Math.max(size, possible))).map(each => each / 100), possible, size, todo: [],
+        how: `EmbeddingGemma compared whole pictures. 1 is the same picture, a typical frame here gets ${typical.toFixed(2)}, and ${enough.toFixed(3)} or more counts as alike. It isn\u2019t a percentage`,
+        scoreOf: each => [each === from ? 'The one you picked' : near.get(each).toFixed(3)],
+        note: `Frames like the one at ${clock(from / 100)}, most alike first${possible < size ? '. Dimmed ones are less alike' : ''}`,
+      };
+      sync();
+    } catch (error) { showProblem(error, stopped); }
   };
 
   // Reads real frames by pausing the video and moving it, for spots YouTube has no preview frame for
@@ -653,6 +852,7 @@
     grid.style.overflowY = settings.fit ? 'hidden' : 'auto';
     grid.style.gridTemplateColumns = `repeat(${best.columns}, ${width}px)`;
     grid.style.gridAutoRows = `${height}px`;
+    grid.style.gridTemplateRows = settings.fit ? `repeat(${best.rows}, ${height}px)` : ''; // even the empty ones, so nothing moves as a search fills them
     const block = blockIn(best.columns, best.rows);
     const middle = size => Math.floor((size - block) / 2) + 1;
     preview.style.gridArea = `${middle(best.rows)} / ${middle(best.columns)} / span ${block} / span ${block}`;
@@ -663,6 +863,7 @@
     grid.classList.toggle('unlabelled', label < 9);
     grid.classList.toggle('tiny', width < 48);
     zoomAspect = width < 160 ? aspect : 0;
+    grid.classList.toggle('small', width < 160); // then only the enlarged frame has room for the whole score
     relayOut = () => layOut(count, aspect, labelLength);
   };
   let relayOut;
@@ -679,23 +880,32 @@
     const board = getStoryboard();
     const video = getVideo();
     const aspect = board ? board.width / board.height : video.videoWidth / video.videoHeight;
-    let { times, gap, note } = pickTimes(board);
-    amountText.textContent = settings.byCount ? `frames, ${+gap.toFixed(2)}s apart` : `s, ${times.length} frame${times.length === 1 ? '' : 's'}`;
+    how.hidden = !found; // before measuring what's left for the frames
+    how.textContent = found?.how;
+    let { times, gap, note } = found ? { times: found.times, gap: secondsApart(board), note: found.note } : pickTimes(board);
+    amountText.textContent = found ? (settings.byCount ? 'frames' : 's') : settings.byCount ? `frames, ${+gap.toFixed(2)}s apart` : `s, ${times.length} frame${times.length === 1 ? '' : 's'}`;
 
     const decimals = gap >= 1 && times.every(time => isMultiple(time, 1)) ? 0 : isMultiple(gap, 0.1) || (settings.byCount && gap >= 0.1) ? 1 : 2;
-    layOut(times.length, aspect, clock(times.at(-1), decimals).length);
+    layOut(Math.max(times.length, found?.size ?? 0), aspect, clock(found ? duration : times.at(-1), decimals).length); // room for all of a search's frames, so they don't resize as they come in
     const chosen = partAt(part === 'chapter' ? chapters : scenes, start);
     const about = { chapter: () => `Chapter ${chosen + 1} of ${chapters.length}: ${chapters[chosen].title}`, scene: () => `Scene ${chosen + 1} of ${scenes.length}` }[part];
-    const tips = [about && `${about()}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer'];
+    const tips = [!found && about && `${about()}. \u2190 and \u2192 go to the others`, note, zoomAspect && 'Point at a frame to enlarge it', found ? 'Right-click one to look closer, or M for more like it. Esc to go back' : peek ? 'Esc or right-click to go back' : 'Right-click a frame to look closer, or press M for more like it'];
     note = tips.filter(Boolean).join('. ');
     status.textContent = note;
+    status.classList.toggle('found', !!found);
 
     const missing = [];
     const tiles = times.map((time, i) => {
       const label = clock(time, decimals);
       const tile = el('button', { className: 'tile', ariaLabel: `Go to ${label}` }, el('time', { textContent: label }));
       const chapter = chapters[partAt(chapters, time)];
-      if (chapter && (i === 0 || partAt(chapters, times[i - 1]) !== partAt(chapters, time))) {
+      if (found) {
+        if (i >= found.possible) tile.classList.add('unlikely');
+        const [score, more = ''] = found.scoreOf(keyOf(time));
+        tile.ariaLabel += `, ${score}${more}`;
+        tile.append(el('span', { className: 'score' }, score, el('span', { className: 'more', textContent: more })));
+      }
+      if (chapter && !found && (i === 0 || partAt(chapters, times[i - 1]) !== partAt(chapters, time))) {
         tile.classList.add('chapter');
         tile.ariaLabel += `, ${chapter.title}`;
         tile.append(el('span', { className: 'name', textContent: chapter.title, title: `Go to where this chapter starts, ${clock(chapter.start)}` }));
@@ -705,7 +915,7 @@
         showReal(tile, url);
       } else {
         if (board) tile.prepend(board.image(Math.min(board.count - 1, Math.round(time / board.seconds))));
-        if (!board || !isMultiple(time, board.seconds)) {
+        if (!found && (!board || !isMultiple(time, board.seconds))) {
           tile.classList.add('waiting');
           missing.push({ time, tile });
         }
@@ -735,7 +945,7 @@
     if (adShowing()) return; // the time is the ad's
     const time = position();
     playhead.style.left = `${time / duration * 100}%`;
-    const now = shown.tiles[time >= start && time <= end ? shown.times.findLastIndex(each => each <= time + 0.001) : -1];
+    const now = shown.tiles[!found && time >= start && time <= end ? shown.times.findLastIndex(each => each <= time + 0.001) : -1];
     const marked = grid.querySelector('.now');
     if (now === marked) return;
     marked?.classList.remove('now');
@@ -764,7 +974,7 @@
   grid.onpointerdown = event => {
     const { times, tiles, gap } = shown;
     const from = tiles.indexOf(event.target.closest('.tile'));
-    if (from < 0 || event.button) return;
+    if (from < 0 || event.button || found) return; // what a search found isn't in order, so there's no part to drag over
     const oldStatus = status.textContent;
     let first = from;
     let last = from;
@@ -795,10 +1005,17 @@
   let zoomed;
   const fillZoom = () => {
     zoom.classList.toggle('waiting', zoomed.classList.contains('waiting'));
-    zoom.replaceChildren(...[...zoomed.children].map(child => child.cloneNode(true)));
+    zoom.replaceChildren(...[...zoomed.children].filter(child => child !== alikeButton).map(child => child.cloneNode(true)));
+  };
+  // One button for all frames, moved to whichever is pointed at. The keyboard has M for it
+  const alikeButton = el('span', { className: 'alike', title: 'Find frames like this one (M)' }, icon('M8 8h12v12H8zM4 16V4h12'));
+  alikeButton.onclick = event => {
+    event.stopPropagation(); // or the video goes to this frame
+    findAlike(shown.times[shown.tiles.indexOf(alikeButton.closest('.tile'))]);
   };
   const showZoom = event => {
     const tile = event.target.closest?.('.tile');
+    if (tile && alikeButton.parentElement !== tile) tile.append(alikeButton);
     zoom.hidden = !tile || !zoomAspect;
     if (zoom.hidden) return;
     const width = zoomAspect > 1 ? 360 : 200;
@@ -819,7 +1036,7 @@
     const preset = (seconds, text, instant) => {
       const on = !settings.byCount && settings.seconds === seconds;
       const button = el('button', { textContent: (instant ? '\u26a1' : '') + text, ariaPressed: String(on), title: seconds === 'instant' ? 'As many frames as this video can show straight away' : instant ? 'Shows straight away' : 'Has to read frames from the video, about 10 a second' });
-      button.onclick = () => { Object.assign(settings, { byCount: false, seconds }); sync(); };
+      button.onclick = () => { leaveSearch(); Object.assign(settings, { byCount: false, seconds }); sync(); };
       return button;
     };
     let useful = PRESETS.filter(seconds => (end - start) / seconds >= 4 && (end - start) / seconds <= MAX_FRAMES);
@@ -855,6 +1072,10 @@
     drawTimer = setTimeout(() => { if (dialog.open) drawGrid(); }, 200);
   };
   const setRange = (a, b) => {
+    leaveSearch();
+    choosePart(a, b);
+  };
+  const choosePart = (a, b) => {
     isAround = false;
     part = null;
     start = Math.max(0, Math.min(a, b, duration - 0.1));
@@ -864,9 +1085,10 @@
 
   const leavePeek = () => {
     if (!peek) return;
-    ({ start, end, isAround, part } = peek);
+    ({ start, end, isAround, part, found } = peek);
     Object.assign(settings, peek.settings);
     peek = null;
+    if (found?.scores) { rank(found); if (found.todo.length) keepSearching(); } // it may have been stopped meanwhile
   };
   // Right-clicking a frame shows what's between the frames on either side of it, and doing it again goes back
   grid.oncontextmenu = event => {
@@ -875,10 +1097,11 @@
     event.preventDefault();
     if (peek) { leavePeek(); sync(); return; }
     const { gap } = shown;
-    peek = { start, end, isAround, part, settings: { byCount: settings.byCount, seconds: settings.seconds } };
+    peek = { start, end, isAround, part, found, settings: { byCount: settings.byCount, seconds: settings.seconds } };
     // Every second for the usual 5 or 10 apart, and never so many that reading them takes long
     Object.assign(settings, { byCount: false, seconds: gap < 5 ? gap / 5 : Math.max(1, gap / 10) });
-    setRange(time - gap, time + gap + 0.01); // a hair more, so the frame at the end shows too
+    found = null; // but its search carries on meanwhile
+    choosePart(time - gap, time + gap + 0.01); // a hair more, so the frame at the end shows too
   };
   const showWhole = () => {
     leavePeek();
@@ -950,29 +1173,34 @@
   amountInput.oninput = () => {
     const value = +amountInput.value;
     if (!(value > 0)) return;
+    leaveSearch();
     if (settings.byCount) settings.count = Math.max(1, Math.floor(value)); else settings.seconds = value;
     sync(true);
   };
   amountInput.onblur = showAmount;
-  secondsButton.onclick = () => { settings.byCount = false; sync(); amountInput.select(); };
-  countButton.onclick = () => { settings.byCount = true; sync(); amountInput.select(); };
+  secondsButton.onclick = () => { leaveSearch(); settings.byCount = false; sync(); amountInput.select(); };
+  countButton.onclick = () => { leaveSearch(); settings.byCount = true; sync(); amountInput.select(); };
   const showDetector = () => {
     for (const input of detectorInputs) input.checked = input.value === settings.scenes;
     ollamaInput.value = settings.ollama;
-    ollamaInput.hidden = settings.scenes !== 'ollama';
+  };
+  const forgetMeanings = () => {
+    meanings = settings.scenes === 'ollama' ? gemmas : new Map();
+    hasMeanings = false;
   };
   const setDetector = change => {
     Object.assign(settings, change);
     save();
     showDetector();
-    meanings = new Map();
-    hasMeanings = false;
+    forgetMeanings();
     findScenes();
     understand();
   };
   showDetector();
   for (const input of detectorInputs) input.onchange = () => setDetector({ scenes: input.value });
   ollamaInput.onchange = () => setDetector({ ollama: ollamaInput.value.trim() || 'http://127.0.0.1:11434' });
+  searchForm.onsubmit = event => { event.preventDefault(); search(); };
+  searchInput.oninput = () => { if (!searchInput.value && found) { leaveSearch(); sync(); } };
   fitButton.onclick = () => { settings.fit = !settings.fit; sync(); };
   chapterButton.onclick = () => showChapter(partAt(chapters, position()));
   sceneButton.onclick = () => showScene(partAt(scenes, position()));
@@ -1029,9 +1257,11 @@
       frames = new Map();
       tinies = new Map();
       previews = new Map();
-      meanings = new Map();
-      hasMeanings = false;
+      gemmas = new Map();
+      forgetMeanings();
       scenes = [];
+      found = null;
+      searchInput.value = '';
       duration = 0;
     }
     if (duration !== video.duration || isAround) {
@@ -1044,7 +1274,7 @@
     shown = { times: [], tiles: [], gap: 0 };
     follow();
     chapters = getChapters();
-    if (tinies.size) understand(); else readBoard();
+    if (tinies.size) understand(); else boardRead = readBoard();
     paintScenes();
     chapterButton.hidden = !chapters.length;
     ticks.replaceChildren(...chapters.slice(1).map(chapter => {
@@ -1054,6 +1284,7 @@
     }));
     drawStrip();
     if (minutes) showAround(minutes); else sync();
+    if (found?.todo.length) keepSearching();
     amountInput.select(); // ready to type a number straight away
   };
   dialog.addEventListener('close', () => {
@@ -1061,6 +1292,8 @@
     captureRun++;
     clearTimeout(drawTimer);
     leavePeek(); // so the next G opens the grid it came from
+    searchRun++;
+    searchText.textContent = '';
     zoom.hidden = true;
     putBack();
   });

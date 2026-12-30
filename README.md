@@ -34,6 +34,8 @@ Press **G** on a video or Short. The video keeps playing in the middle of the gr
 - Right-click a frame to see every second around it, up to the frames on either side. Right-click again or press **Esc** to go back.
 - On videos with chapters, green marks show where each one starts. Click a chapter's name to go there. Press **C** to see only the chapter you're in, then **←** and **→** for the others.
 - Colored bars show where a video cuts to something else, such as clips in a reaction video. The same color means a similar picture, grey is for one-offs, and what's on screen most has no bar. Press **S** to see only the scene you're in, then **←** and **→** for the others. It's sometimes wrong, and it misses very short cuts.
+- Type what you're looking for in the search box, such as "a red car" or "find the one where she has a watch", and press **Enter**. Matches show up as they're found, the surest and clearest first. Press **/** to get to the box and **Esc** to leave the results. [It needs Ollama](#finding-frames).
+- Point at a frame and press **M**, or click the button in its corner, to find more like it. This needs Ollama too.
 - Press **R** to go back to the whole video at the automatic spacing.
 - Drag the corner of the video to resize it, or click it to pause.
 - Point at a small frame to enlarge it.
@@ -49,6 +51,27 @@ The settings button, next to the X, chooses how scenes are found:
 | EmbeddingGemma 2 | By what's in them | [Ollama](https://ollama.com) on your computer, and `ollama pull embeddinggemma-2:440m-q8_0-text-vision` |
 
 The last two show the color version first and replace it when they're done. That takes from a few seconds to minutes for a long video, and a bar above the frames shows how far they are. If one of them fails, the grid keeps using colors and tells you why.
+
+### Finding frames
+
+| You type | Good to know |
+|---|---|
+| `a red car` | Name what you'd see. It becomes "Is a red car visible in this picture?" |
+| `find the one where she has a watch` | Works about as well |
+| `is there a red car?` | Better not to ask a question, because the script already does |
+
+Above the results is exactly what D1 was asked, and each frame shows what it answered: "97% sure, 64% clear" means it's 97% sure the answer is yes, and rates the view 64 out of 100. Being sure counts most for the order. If the numbers are low or wrong frames score high, try other words.
+
+Searching uses D1, a model that answers questions about pictures. It runs in [Ollama](https://ollama.com) on your computer, and you get it with `ollama pull d1:2b` (about 2 GB).
+
+- It looks at the preview images YouTube already has and any frames the grid has read, so the video doesn't pause. What's only on screen between those is missed. Right-click a result to see the moments around it.
+- With a part of the video chosen, it searches only that part.
+- A 12-minute video takes about 4 seconds on an RTX 4070 Ti SUPER. Longer ones take longer, and so does sharing the graphics card with something else. Closing the grid pauses a search, and opening it again carries on.
+- Some matches will be wrong, most of all when what you want isn't in the video. Frames D1 thinks are unlikely are dimmed.
+
+Finding more like a frame compares whole pictures, so it finds the same person, place or kind of shot rather than one small thing. Its numbers aren't percentages: 1 is the same picture, and even unrelated frames often get 0.7, so the line above the results says what's typical for that video. It uses EmbeddingGemma 2, which you get with `ollama pull embeddinggemma-2:440m-q8_0-text-vision` (about 700 MB). If you have it, searches after the first on a video also check the most promising frames first, so matches show up sooner.
+
+If Ollama runs somewhere else, put its address in the settings.
 
 The script asks for permission to contact other addresses only so it can reach Ollama wherever you run it.
 
