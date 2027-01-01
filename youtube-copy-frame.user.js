@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube copy frame
 // @namespace    rascaltwo
-// @version      1.1.0
-// @description  Adds a "Copy to clipboard" button, and Ctrl+C, to paused YouTube videos and Shorts. Copy as fast as you like; copies land 5 seconds apart.
+// @version      1.2.0
+// @description  Adds a "Copy to clipboard" button, and Ctrl+C, to paused YouTube videos and Shorts. Copy as fast as you like; copies land 1 second apart, or as long as you choose.
 // @author       RascalTwo
 // @license      MIT
 // @homepageURL  https://github.com/RascalTwo/UserScripts
@@ -93,7 +93,8 @@
   // function that gives the PNG when its turn comes
   if (window.copyImageQueue) return; // already running; a second queue would break the spacing
   window.copyImageQueue = true;
-  const GAP_MS = 5000;
+  const GAP = 'copy-image-gap'; // localStorage key for the seconds between copies
+  const getGap = () => Number(localStorage.getItem(GAP) ?? 1);
   const IS_FIREFOX = navigator.userAgent.includes('Firefox/');
 
   let turn = Promise.resolve(); // settles when the next image may use the clipboard
@@ -103,10 +104,10 @@
 
   const button = document.createElement('button');
   button.id = 'copy-image-queue';
-  button.title = 'Ctrl+C or \u2318C';
   button.style.cssText = `top:72px;right:16px;z-index:99999;border:0;cursor:pointer;${site.look}`;
 
   const render = () => {
+    button.title = `Ctrl+C or \u2318C. Copies land ${getGap()}s apart; right-click to change`;
     button.textContent = 'Copy to clipboard'
       + (pending ? ` (${pending} left${needsKey ? ', press any key to continue' : ''})` : '')
       + (failed ? ` (${failed} failed, see console)` : '');
@@ -158,13 +159,23 @@
       .then(() => {
         pending--;
         render();
-        return new Promise(resolve => setTimeout(resolve, GAP_MS));
+        return new Promise(resolve => setTimeout(resolve, getGap() * 1000));
       });
   };
 
   button.onclick = event => {
     event.stopPropagation();
     copy();
+  };
+  button.oncontextmenu = event => {
+    event.preventDefault();
+    event.stopPropagation(); // YouTube's player has its own menu
+    const answer = prompt('Seconds between copies:', getGap())?.trim();
+    if (!answer) return;
+    const seconds = Number(answer);
+    if (!(seconds >= 0 && seconds <= 3600)) return alert('That has to be a number of seconds, from 0 to 3600.');
+    localStorage.setItem(GAP, seconds);
+    render();
   };
   const isTyping = event => event.composedPath().some(node => node.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName));
   window.addEventListener('keydown', event => {

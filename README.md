@@ -93,7 +93,7 @@ YouTube frames are copied in the best quality the video has, whatever quality yo
 
 **Ctrl+C** (⌘C on a Mac) does the same as the button. If you've selected text or are typing, it copies text as usual.
 
-Copy as many images as you like. They reach the clipboard 5 seconds apart, so whatever you're collecting them with has time to pick each one up.
+Copy as many images as you like. They reach the clipboard 1 second apart, so whatever you're collecting them with has time to pick each one up. If it needs longer, right-click the button and type how many seconds to wait. YouTube and IMDb each remember their own number.
 
 Keep the page focused while it works, because browsers block clipboard writes from pages in the background. Firefox also wants a recent click or key press for each image, and the button tells you when.
 

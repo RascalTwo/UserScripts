@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube copy frame
 // @namespace    rascaltwo
-// @version      1.1.0
-// @description  Adds a "Copy to clipboard" button, and Ctrl+C, to paused YouTube videos and Shorts. Copy as fast as you like; copies land 5 seconds apart.
+// @version      1.2.0
+// @description  Adds a "Copy to clipboard" button, and Ctrl+C, to paused YouTube videos and Shorts. Copy as fast as you like; copies land 1 second apart, or as long as you choose.
 // @author       RascalTwo
 // @license      MIT
 // @homepageURL  https://github.com/RascalTwo/UserScripts
